@@ -1,0 +1,63 @@
+package com.ck.ecommerce.controller;
+
+import com.ck.ecommerce.dto.ApiResponse;
+import com.ck.ecommerce.dto.SellerEnquiryRequest;
+import com.ck.ecommerce.dto.SellerPaymentDetailsResponse;
+import com.ck.ecommerce.dto.SellerRegistrationRequest;
+import com.ck.ecommerce.service.SellerService;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class SellerController {
+	private final SellerService sellerService;
+
+	public SellerController(SellerService sellerService) {
+		this.sellerService = sellerService;
+	}
+
+	@PostMapping("/seller-enquiry")
+	public ResponseEntity<ApiResponse> sellerEnquiry(@RequestBody SellerEnquiryRequest request) {
+
+		ApiResponse response = sellerService.sellerEnquiry(request);
+
+		if (!response.isStatus()) {
+
+			HttpStatus httpStatus = response.getSellerStatus() == null ? HttpStatus.BAD_REQUEST : HttpStatus.CONFLICT;
+
+			return ResponseEntity.status(httpStatus).body(response);
+		}
+
+		return ResponseEntity.status(HttpStatus.CREATED).body(response);
+	}
+	
+    @PostMapping(
+            value = "/seller-registration",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+        )
+        public ApiResponse registerSeller(
+                @ModelAttribute SellerRegistrationRequest request) {
+
+            return sellerService.registerSeller(request);
+    }
+    
+    @PostMapping("/seller-registration/images-callback")
+    public ApiResponse updateSellerImageUrls(
+            @RequestBody com.ck.ecommerce.dto.SellerImageCallbackRequest request) {
+
+        return sellerService.updateSellerImageUrls(request);
+    }
+    
+    @GetMapping("/payment-details/{mobile}")
+    public ResponseEntity<SellerPaymentDetailsResponse> getSellerPaymentDetails(
+            @PathVariable String mobile) {
+
+        SellerPaymentDetailsResponse response =
+                sellerService.getSellerPaymentDetails(mobile);
+
+        return ResponseEntity.ok(response);
+    }
+}
