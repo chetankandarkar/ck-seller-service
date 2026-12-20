@@ -2,7 +2,11 @@ package com.ck.ecommerce.controller;
 
 import com.ck.ecommerce.dto.ApiResponse;
 import com.ck.ecommerce.dto.SellerEnquiryRequest;
+import com.ck.ecommerce.dto.SellerPaymentConfirmationRequest;
+import com.ck.ecommerce.dto.SellerPaymentConfirmationResponse;
 import com.ck.ecommerce.dto.SellerPaymentDetailsResponse;
+import com.ck.ecommerce.dto.SellerPaymentSubmitRequest;
+import com.ck.ecommerce.dto.SellerPaymentSubmitResponse;
 import com.ck.ecommerce.dto.SellerRegistrationRequest;
 import com.ck.ecommerce.service.SellerService;
 
@@ -57,6 +61,27 @@ public class SellerController {
 
         SellerPaymentDetailsResponse response =
                 sellerService.getSellerPaymentDetails(mobile);
+
+        return ResponseEntity.ok(response);
+    }
+    
+    @PostMapping("/payment-submit")
+    public ResponseEntity<SellerPaymentSubmitResponse> submitSellerPayment(
+            @RequestBody SellerPaymentSubmitRequest request) {
+
+        SellerPaymentSubmitResponse response =
+                sellerService.submitSellerPayment(request);
+
+        return ResponseEntity.ok(
+        		response);
+    }
+    
+    @PostMapping("/payment-confirmation")
+    public ResponseEntity<SellerPaymentConfirmationResponse> confirmSellerPayment(
+            @RequestBody SellerPaymentConfirmationRequest request) {
+
+        SellerPaymentConfirmationResponse response =
+                sellerService.confirmSellerPayment(request);
 
         return ResponseEntity.ok(response);
     }

@@ -1,22 +1,39 @@
 package com.ck.ecommerce.service.impl;
 
+import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ck.ecommerce.dto.Amount;
 import com.ck.ecommerce.dto.ApiResponse;
 import com.ck.ecommerce.dto.SellerEnquiryRequest;
+import com.ck.ecommerce.dto.SellerPaymentConfirmationRequest;
+import com.ck.ecommerce.dto.SellerPaymentConfirmationResponse;
 import com.ck.ecommerce.dto.SellerPaymentDetailsResponse;
+import com.ck.ecommerce.dto.SellerPaymentGoogleScriptRequest;
+import com.ck.ecommerce.dto.SellerPaymentSubmitRequest;
+import com.ck.ecommerce.dto.SellerPaymentSubmitResponse;
 import com.ck.ecommerce.dto.SellerRegistrationRequest;
 import com.ck.ecommerce.entity.SellerDetails;
 import com.ck.ecommerce.entity.SellerEnquiry;
 import com.ck.ecommerce.entity.SellerMaster;
+import com.ck.ecommerce.entity.SellerPaymentHistory;
+import com.ck.ecommerce.enums.SellerLoginStatus;
+import com.ck.ecommerce.enums.SellerPaymentStatus;
 import com.ck.ecommerce.event.SellerEnquiryEvent;
 import com.ck.ecommerce.repository.SellerDetailsRepository;
 import com.ck.ecommerce.repository.SellerEnquiryRepository;
 import com.ck.ecommerce.repository.SellerMasterRepository;
+import com.ck.ecommerce.repository.SellerPaymentHistoryRepository;
 import com.ck.ecommerce.service.SellerImageUploadService;
+import com.ck.ecommerce.service.SellerPaymentNotificationService;
 import com.ck.ecommerce.service.SellerService;
 import com.ck.ecommerce.util.ImageUtil;
 
@@ -29,6 +46,11 @@ public class SellerServiceImpl implements SellerService {
     private final SellerImageUploadService imageUploadService;
     private final SellerDetailsRepository sellerDetailsRepository;
     private final SellerMasterRepository sellerMasterRepository;
+    private final SellerPaymentHistoryRepository sellerPaymentHistoryRepository;
+    private final SellerPaymentNotificationService sellerPaymentNotificationService;
+
+    @Value("${seller.payment.admin-upi-id}")
+    private String adminUpiId;
 
 
     public SellerServiceImpl(
@@ -37,7 +59,9 @@ public class SellerServiceImpl implements SellerService {
             ApplicationEventPublisher eventPublisher,
             JdbcTemplate jdbcTemplate,
             SellerImageUploadService imageUploadService,
-            SellerMasterRepository sellerMasterRepository) {
+            SellerMasterRepository sellerMasterRepository,
+            SellerPaymentHistoryRepository sellerPaymentHistoryRepository,
+            SellerPaymentNotificationService sellerPaymentNotificationService) {
 
         this.sellerEnquiryRepository = sellerEnquiryRepository;
         this.sellerDetailsRepository = sellerDetailsRepository;
@@ -45,6 +69,8 @@ public class SellerServiceImpl implements SellerService {
         this.jdbcTemplate = jdbcTemplate;
         this.imageUploadService = imageUploadService;
         this.sellerMasterRepository = sellerMasterRepository;
+        this.sellerPaymentHistoryRepository = sellerPaymentHistoryRepository;
+        this.sellerPaymentNotificationService = sellerPaymentNotificationService;
     }
 
     @Override
@@ -336,6 +362,7 @@ public class SellerServiceImpl implements SellerService {
         response.setTotalProducts(seller.getTotalProducts());
         response.setRegistrationAmount(seller.getRegistrationAmount());
         response.setMonthlyPayableAmount(seller.getMonthlyPayableAmount());
+        response.setTopUpAmount(seller.getTopupAmount());
         response.setTotalPayableAmount(seller.getTotalPayableAmount());
 
         return response;
@@ -348,5 +375,207 @@ public class SellerServiceImpl implements SellerService {
     private boolean isPresent(
             org.springframework.web.multipart.MultipartFile file) {
         return file != null && !file.isEmpty();
+    }
+    
+    @Override
+    @Transactional
+    public SellerPaymentSubmitResponse submitSellerPayment(
+            SellerPaymentSubmitRequest request) {
+
+        // 1. Validate mobile
+        String mobile = request.getMobile();
+
+        if (mobile == null || mobile.trim().isEmpty()) {
+            throw new IllegalArgumentException("Mobile number is required");
+        }
+
+        mobile = mobile.trim();
+
+        // 2. Validate amount object
+        if (request.getAmount() == null) {
+            throw new IllegalArgumentException("Amount details are required");
+        }
+
+        Amount amount = request.getAmount();
+
+        if (amount.getRegistration_amount() == null ||
+                amount.getMonthly_amount() == null ||
+                amount.getTopup_amount() == null ||
+                amount.getTotal_amount() == null) {
+
+            throw new IllegalArgumentException(
+                    "All payment amount fields are required"
+            );
+        }
+
+        // 3. Validate amount values
+        if (amount.getRegistration_amount().signum() < 0 ||
+                amount.getMonthly_amount().signum() < 0 ||
+                amount.getTopup_amount().signum() < 0 ||
+                amount.getTotal_amount().signum() <= 0) {
+
+            throw new IllegalArgumentException(
+                    "Invalid payment amount values"
+            );
+        }
+
+        // 4. Validate total amount
+        BigDecimal calculatedTotal = amount.getRegistration_amount()
+                .add(amount.getMonthly_amount())
+                .add(amount.getTopup_amount());
+
+        if (calculatedTotal.compareTo(amount.getTotal_amount()) != 0) {
+            throw new IllegalArgumentException(
+                    "Total amount does not match the sum of payment amounts"
+            );
+        }
+
+        // 5. Validate payment status
+        if (request.getPayment_status() == null ||
+                request.getPayment_status().trim().isEmpty()) {
+
+            throw new IllegalArgumentException("Payment status is required");
+        }
+
+        SellerPaymentStatus paymentStatus;
+
+        try {
+            paymentStatus = SellerPaymentStatus.valueOf(
+                    request.getPayment_status().trim().toUpperCase()
+            );
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid payment status");
+        }
+
+        // 6. Check seller exists in seller_master
+        SellerMaster seller = sellerMasterRepository.findById(mobile)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "Seller mobile number not found"
+                        )
+                );
+
+        // 7. Determine seller status
+        String sellerStatus;
+
+        if (paymentStatus == SellerPaymentStatus.TOPUP_PAYMENT) {
+
+            sellerStatus = SellerLoginStatus.TOPUP_AMOUNT_CONFIRMATION_PENDING
+                    .getSellerStatus();
+
+        } else {
+
+            sellerStatus = SellerLoginStatus.PAYMENT_CONFIRMATION_PENDING
+                    .getSellerStatus();
+        }
+
+        // 8. Update seller_master
+        LocalDateTime now = LocalDateTime.now();
+
+//        seller.setLastPaymentDate(now);
+        seller.setSellerStatus(sellerStatus);
+
+        sellerMasterRepository.save(seller);
+
+        // 9. Generate payment ID
+        String paymentId = "CK" +
+                now.format(DateTimeFormatter.ofPattern("yyMMddHHmmss")) +
+                String.format("%02d", new SecureRandom().nextInt(100));
+
+        // 10. Insert seller_payment_history
+        SellerPaymentHistory history = new SellerPaymentHistory();
+
+        history.setPaymentId(paymentId);
+        history.setMobile(seller.getMobile());
+        history.setName(seller.getName());
+        history.setEmail(seller.getEmail());
+        history.setDescription(paymentStatus.name());
+
+        history.setRegistrationAmount(amount.getRegistration_amount());
+        history.setMonthlyAmount(amount.getMonthly_amount());
+        history.setTopupAmount(amount.getTopup_amount());
+        history.setTotalAmount(amount.getTotal_amount());
+
+        history.setPaymentDate(now);
+        history.setAdminConfirmation("PENDING");
+
+        sellerPaymentHistoryRepository.save(history);
+
+        // 11. Return response
+        return new SellerPaymentSubmitResponse(
+                paymentId,
+                seller.getMobile(),
+                amount,
+                sellerStatus,
+                adminUpiId
+        );
+    }
+    
+    @Override
+    @Transactional(readOnly = true)
+    public SellerPaymentConfirmationResponse confirmSellerPayment(
+            SellerPaymentConfirmationRequest request) {
+
+        // 1. Validate request
+        if (request == null ||
+                request.getMobile() == null ||
+                request.getMobile().trim().isEmpty()) {
+
+            throw new IllegalArgumentException("Mobile number is required");
+        }
+
+        if (request.getPaymentId() == null ||
+                request.getPaymentId().trim().isEmpty()) {
+
+            throw new IllegalArgumentException("Payment ID is required");
+        }
+
+        String mobile = request.getMobile().trim();
+        String paymentId = request.getPaymentId().trim();
+
+        // 2. Check seller mobile exists
+        SellerMaster seller = sellerMasterRepository.findById(mobile)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Seller mobile number not found"));
+
+        // 3. Find payment history using payment ID and mobile
+        SellerPaymentHistory history =
+                sellerPaymentHistoryRepository
+                        .findByPaymentIdAndMobile(paymentId, mobile)
+                        .orElseThrow(() ->
+                                new IllegalArgumentException("Payment ID not found"));
+
+        // 4. Prepare response
+        SellerPaymentConfirmationResponse response =
+                new SellerPaymentConfirmationResponse();
+
+        response.setMobile(history.getMobile());
+        response.setName(history.getName());
+        response.setEmail(history.getEmail());
+        response.setPaymentId(history.getPaymentId());
+        response.setDescription(history.getDescription());
+
+        response.setRegistrationAmount(history.getRegistrationAmount());
+        response.setMonthlyAmount(history.getMonthlyAmount());
+        response.setTopupAmount(history.getTopupAmount());
+        response.setTotalAmount(history.getTotalAmount());
+
+        response.setPaymentDate(history.getPaymentDate());
+        response.setAdminConfirmation(history.getAdminConfirmation());
+
+        // 5. Prepare Google Script notification
+        SellerPaymentGoogleScriptRequest googleRequest =
+                new SellerPaymentGoogleScriptRequest(
+                        seller.getMobile(),
+                        seller.getEmail(),
+                        seller.getName(),
+                        history.getPaymentId(),
+                        history.getTotalAmount()
+                );
+
+        // 6. Trigger asynchronous notification
+        sellerPaymentNotificationService.sendPaymentNotification(googleRequest);
+
+        return response;
     }
 }

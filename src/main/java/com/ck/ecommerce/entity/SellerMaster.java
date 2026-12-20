@@ -34,15 +34,24 @@ public class SellerMaster {
 
     @Column(name = "monthly_payable_amount")
     private BigDecimal monthlyPayableAmount;
-    
-    @Column(name = "monthly_pending_amount")
-    private BigDecimal monthlyPendingAmount;
+//    
+//    @Column(name = "monthly_pending_amount")
+//    private BigDecimal monthlyPendingAmount;
 
     @Column(name = "topup_amount")
     private BigDecimal topupAmount;
     
     @Column(name = "total_payable_amount")
     private BigDecimal totalPayableAmount;
+    
+    @Column(name = "last_payment_date")
+    private LocalDateTime lastPaymentDate;
+    
+    @Column(name = "plan_expiry_date")
+    private LocalDateTime planExpiryDate;
+    
+    @Column(name = "payment_history", columnDefinition = "TEXT")
+    private String paymentHistory;
 
     @Column(name = "seller_status")
     private String sellerStatus;
