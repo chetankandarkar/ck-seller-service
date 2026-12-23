@@ -2,11 +2,14 @@
 package com.ck.ecommerce.service.impl;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Base64;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -16,6 +19,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClient;
 
 import com.ck.ecommerce.dto.AdminPaymentDetailsResponse;
 import com.ck.ecommerce.dto.AdminPaymentRequest;
@@ -30,7 +34,7 @@ import com.ck.ecommerce.repository.SellerMasterRepository;
 import com.ck.ecommerce.repository.SellerPaymentHistoryRepository;
 import com.ck.ecommerce.service.AdminService;
 
-import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -42,6 +46,14 @@ public class AdminServiceImpl implements AdminService {
     private final ApplicationEventPublisher eventPublisher;
     private final SellerPaymentHistoryRepository sellerPaymentHistoryRepository;
     private final ObjectMapper objectMapper;
+    private final RestClient restClient;
+
+    @Value("${seller.bill.gscript.url}")
+    private String sellerBillGscriptUrl;
+
+    @Value("${seller.bill.secret-key}")
+    private String sellerBillSecretKey;
+
 
     @Value("${seller.registration.amount}")
     private BigDecimal registrationAmount;
@@ -63,7 +75,8 @@ public class AdminServiceImpl implements AdminService {
             PasswordEncoder passwordEncoder,
             ApplicationEventPublisher eventPublisher,
             SellerPaymentHistoryRepository sellerPaymentHistoryRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            RestClient restClient) {
 
         this.enquiryRepository = enquiryRepository;
         this.sellerMasterRepository = sellerMasterRepository;
@@ -71,6 +84,7 @@ public class AdminServiceImpl implements AdminService {
         this.eventPublisher = eventPublisher;
         this.sellerPaymentHistoryRepository = sellerPaymentHistoryRepository;
 		this.objectMapper = new ObjectMapper();
+		this.restClient = restClient;
     }
 
     @Override
@@ -584,5 +598,207 @@ public class AdminServiceImpl implements AdminService {
                     "Failed to update seller payment history", e
             );
         }
+    }
+    
+    public String sendSellerBillMail(String paymentId) throws Exception {
+
+        // 1. Validate payment ID
+        if (paymentId == null || paymentId.isBlank()) {
+            throw new IllegalArgumentException("Payment ID is required");
+        }
+
+        // 2. Find payment history
+        SellerPaymentHistory payment =
+        		sellerPaymentHistoryRepository.findById(paymentId)
+                        .orElseThrow(() ->
+                                new IllegalArgumentException(
+                                        "Payment ID not found"
+                                )
+                        );
+
+        // 3. Check admin approval
+        if (payment.getAdminConfirmation() == null ||
+                !payment.getAdminConfirmation()
+                        .equalsIgnoreCase("APPROVED")) {
+
+            throw new IllegalArgumentException(
+                    "Payment is not approved"
+            );
+        }
+
+        // 4. Get seller master details
+        SellerMaster seller =
+                sellerMasterRepository.findById(payment.getMobile())
+                        .orElseThrow(() ->
+                                new IllegalArgumentException(
+                                        "Seller not found"
+                                )
+                        );
+
+        // 5. Decode Base64 secret key
+        String secretKey = new String(
+                Base64.getDecoder().decode(sellerBillSecretKey),
+                StandardCharsets.UTF_8
+        );
+
+        // 6. Date formatter
+        DateTimeFormatter formatter =
+                DateTimeFormatter.ofPattern("dd-MM-yyyy");
+
+        String currentDate = LocalDate.now().format(formatter);
+
+        String paymentDate = payment.getPaymentDate() != null
+                ? payment.getPaymentDate().toLocalDate().format(formatter)
+                : "";
+
+        String planExpiryDate = seller.getPlanExpiryDate() != null
+                ? seller.getPlanExpiryDate().toLocalDate().format(formatter)
+                : "";
+
+        // 7. Prepare payload
+        Map<String, Object> payload = new LinkedHashMap<>();
+
+        payload.put("secret_key", secretKey);
+        payload.put("date", currentDate);
+
+        // Seller master
+        payload.put("name", seller.getName());
+        payload.put("mobile", payment.getMobile());
+        payload.put("email", seller.getEmail());
+		payload.put("shop_name",
+				seller.getShopName() == null || seller.getShopName().isBlank() ? "-" : seller.getShopName());
+        payload.put("total_products", seller.getTotalProducts());
+
+        // Payment history
+        payload.put("category", payment.getDescription());
+        payload.put("payment_id", payment.getPaymentId());
+
+        payload.put("registration_amount",
+                zeroIfNull(payment.getRegistrationAmount()));
+
+        payload.put("monthly_payable_amount",
+                zeroIfNull(payment.getMonthlyAmount()));
+
+        payload.put("topup_amount",
+                zeroIfNull(payment.getTopupAmount()));
+
+        payload.put("additional_amount",
+                zeroIfNull(payment.getAdditionalAmount()));
+
+        payload.put("total_amount",
+                zeroIfNull(payment.getTotalAmount()));
+
+        // Pending amount from seller master
+        payload.put("monthly_pending_amount",
+                zeroIfNull(payment.getMonthlyAmount()));
+
+        payload.put("payment_date", paymentDate);
+        payload.put("plan_expiry_date", planExpiryDate);
+
+        // 8. Synchronous Google Apps Script POST
+        String response = restClient.post()
+                .uri(sellerBillGscriptUrl)
+                .header("Content-Type", "application/json")
+                .body(payload)
+                .retrieve()
+                .body(String.class);
+
+        if (response == null || response.isBlank()) {
+            throw new IllegalStateException(
+                    "Empty response from Google Apps Script"
+            );
+        }
+
+        // 9. Verify mail response
+        JsonNode responseJson = objectMapper.readTree(response);
+
+        boolean mailSuccess =
+                responseJson.path("status").asBoolean(false)
+                && "Success".equalsIgnoreCase(
+                        responseJson.path("mailStatus").asText("")
+                );
+
+        // 10. Increment bill count only after successful mail
+        if (mailSuccess) {
+            sellerPaymentHistoryRepository.incrementBillSentCount(paymentId);
+        }
+
+        // 11. Return original Apps Script response
+        return response;
+    }
+    
+    @Override
+    @Transactional
+    public ApiResponse resetSellerPassword(String mobile) {
+
+        // 1. Validate mobile
+        if (mobile == null || mobile.trim().isEmpty()) {
+            return new ApiResponse(
+                    false,
+                    "Mobile number is required",
+                    null
+            );
+        }
+
+        mobile = mobile.trim();
+
+        // 2. Find seller
+        SellerMaster seller = sellerMasterRepository.findById(mobile)
+                .orElse(null);
+
+        if (seller == null) {
+            return new ApiResponse(
+                    false,
+                    "Seller mobile number not found",
+                    null
+            );
+        }
+
+        // 3. Validate email
+        if (seller.getEmail() == null ||
+                seller.getEmail().trim().isEmpty()) {
+
+            return new ApiResponse(
+                    false,
+                    "Seller email not found",
+                    null
+            );
+        }
+
+        // 4. Generate new password
+        String temporaryPassword = generatePassword();
+
+        // 5. Update password hash
+        seller.setPasswordHash(
+                passwordEncoder.encode(temporaryPassword)
+        );
+
+        sellerMasterRepository.save(seller);
+
+        // 6. Publish existing login details email event
+        SellerOnboardEvent event = new SellerOnboardEvent(
+                seller.getName(),
+                seller.getMobile(),
+                seller.getEmail(),
+                temporaryPassword,
+                seller.getTotalProducts(),
+                seller.getRegistrationAmount(),
+                seller.getMonthlyPayableAmount(),
+                seller.getTotalPayableAmount(),
+                ecommerceUrl
+        );
+
+        eventPublisher.publishEvent(event);
+
+        // 7. Return response
+        return new ApiResponse(
+                true,
+                "Seller password reset successfully. Login details sent to registered email",
+                null
+        );
+    }
+
+    private BigDecimal zeroIfNull(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
     }
 }

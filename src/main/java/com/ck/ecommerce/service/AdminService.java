@@ -12,4 +12,8 @@ public interface AdminService {
     AdminPaymentDetailsResponse getPaymentDetails(AdminPaymentRequest request);
 
     String approvePayment(AdminPaymentRequest request);
+
+	String sendSellerBillMail(String paymentId) throws Exception;
+
+	ApiResponse resetSellerPassword(String string);
 }

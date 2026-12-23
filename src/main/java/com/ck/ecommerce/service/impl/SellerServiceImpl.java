@@ -1,3 +1,4 @@
+
 package com.ck.ecommerce.service.impl;
 
 import java.math.BigDecimal;
@@ -7,7 +8,6 @@ import java.time.format.DateTimeFormatter;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,9 +40,13 @@ import com.ck.ecommerce.util.ImageUtil;
 @Service
 public class SellerServiceImpl implements SellerService {
 
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    private static final DateTimeFormatter PAYMENT_DATE_FORMAT =
+            DateTimeFormatter.ofPattern("yyMMddHHmmss");
+
     private final SellerEnquiryRepository sellerEnquiryRepository;
     private final ApplicationEventPublisher eventPublisher;
-    private final JdbcTemplate jdbcTemplate;
     private final SellerImageUploadService imageUploadService;
     private final SellerDetailsRepository sellerDetailsRepository;
     private final SellerMasterRepository sellerMasterRepository;
@@ -52,12 +56,10 @@ public class SellerServiceImpl implements SellerService {
     @Value("${seller.payment.admin-upi-id}")
     private String adminUpiId;
 
-
     public SellerServiceImpl(
             SellerEnquiryRepository sellerEnquiryRepository,
             SellerDetailsRepository sellerDetailsRepository,
             ApplicationEventPublisher eventPublisher,
-            JdbcTemplate jdbcTemplate,
             SellerImageUploadService imageUploadService,
             SellerMasterRepository sellerMasterRepository,
             SellerPaymentHistoryRepository sellerPaymentHistoryRepository,
@@ -66,21 +68,21 @@ public class SellerServiceImpl implements SellerService {
         this.sellerEnquiryRepository = sellerEnquiryRepository;
         this.sellerDetailsRepository = sellerDetailsRepository;
         this.eventPublisher = eventPublisher;
-        this.jdbcTemplate = jdbcTemplate;
         this.imageUploadService = imageUploadService;
         this.sellerMasterRepository = sellerMasterRepository;
         this.sellerPaymentHistoryRepository = sellerPaymentHistoryRepository;
         this.sellerPaymentNotificationService = sellerPaymentNotificationService;
     }
 
+    // =========================================================
+    // SELLER ENQUIRY
+    // =========================================================
+
     @Override
     @Transactional
     public ApiResponse sellerEnquiry(SellerEnquiryRequest request) {
 
-        // Validate mobile
-        if (request.getMobile() == null ||
-                request.getMobile().trim().isEmpty()) {
-
+        if (request == null || isBlank(request.getMobile())) {
             return new ApiResponse(
                     false,
                     "Mobile number is required",
@@ -155,30 +157,31 @@ public class SellerServiceImpl implements SellerService {
                 "NEW"
         );
     }
-    
+
+    // =========================================================
+    // SELLER REGISTRATION
+    // =========================================================
+
     @Override
     @Transactional
     public ApiResponse registerSeller(SellerRegistrationRequest request) {
 
         // 1. Validate mobile
-
-        String mobile = request.getMobile();
-
-        if (mobile == null || mobile.trim().isEmpty()) {
-            return new ApiResponse(false, "Mobile number is required", mobile);
+        if (request == null || isBlank(request.getMobile())) {
+            return new ApiResponse(
+                    false,
+                    "Mobile number is required",
+                    null
+            );
         }
 
-        mobile = mobile.trim();
+        String mobile = request.getMobile().trim();
 
-        // 2. Check seller exists in seller_master
+        // 2. Check seller exists in seller_master using JPA
+        SellerMaster seller = sellerMasterRepository.findById(mobile)
+                .orElse(null);
 
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM seller_master WHERE mobile = ?",
-                Integer.class,
-                mobile
-        );
-
-        if (count == null || count == 0) {
+        if (seller == null) {
             return new ApiResponse(
                     false,
                     "Seller mobile number not found",
@@ -186,15 +189,61 @@ public class SellerServiceImpl implements SellerService {
             );
         }
 
-        // 3. Validate mandatory fields
+        // 3. Validate shop name
+        if (isBlank(request.getShop_name())) {
+            return new ApiResponse(
+                    false,
+                    "Shop name is required",
+                    null
+            );
+        }
 
+        String shopName = request.getShop_name().trim();
+
+        // Allow only alphabets, numbers and spaces
+        if (!shopName.matches("^[a-zA-Z0-9]+( +[a-zA-Z0-9]+)*$")) {
+            return new ApiResponse(
+                    false,
+                    "Shop name can contain only letters, numbers and spaces",
+                    null
+            );
+        }
+
+        // Replace multiple middle spaces with a single hyphen
+        shopName = shopName.replaceAll(" +", "-");
+
+        // Maximum shop name length
+        if (shopName.length() > 150) {
+            return new ApiResponse(
+                    false,
+                    "Shop name cannot exceed 150 characters",
+                    null
+            );
+        }
+
+        // 4. Check duplicate shop name
+        boolean shopNameExists =
+                sellerMasterRepository.existsByShopNameIgnoreCaseAndMobileNot(
+                        shopName,
+                        mobile
+                );
+
+        if (shopNameExists) {
+            return new ApiResponse(
+                    false,
+                    "Shop name already exists. Please choose another shop name",
+                    null
+            );
+        }
+
+        // 5. Validate mandatory fields
         if (isBlank(request.getFull_name()) ||
-            isBlank(request.getEmail()) ||
-            isBlank(request.getAddress_line1()) ||
-            isBlank(request.getCity()) ||
-            isBlank(request.getState()) ||
-            isBlank(request.getCountry()) ||
-            isBlank(request.getPincode())) {
+                isBlank(request.getEmail()) ||
+                isBlank(request.getAddress_line1()) ||
+                isBlank(request.getCity()) ||
+                isBlank(request.getState()) ||
+                isBlank(request.getCountry()) ||
+                isBlank(request.getPincode())) {
 
             return new ApiResponse(
                     false,
@@ -203,8 +252,7 @@ public class SellerServiceImpl implements SellerService {
             );
         }
 
-        // 4. At least one image required
-
+        // 6. At least one image required
         boolean hasPersonal = isPresent(request.getPersonal_photo());
         boolean hasFront = isPresent(request.getAadhar_front_image());
         boolean hasBack = isPresent(request.getAadhar_back_image());
@@ -219,22 +267,20 @@ public class SellerServiceImpl implements SellerService {
 
         try {
 
-            // 5. Validate and compress images
+            // 7. Validate and compress images
+            byte[] personalPhoto = hasPersonal
+                    ? ImageUtil.validateAndCompress(request.getPersonal_photo())
+                    : null;
 
-            byte[] personalPhoto = ImageUtil.validateAndCompress(
-                    request.getPersonal_photo()
-            );
+            byte[] aadharFront = hasFront
+                    ? ImageUtil.validateAndCompress(request.getAadhar_front_image())
+                    : null;
 
-            byte[] aadharFront = ImageUtil.validateAndCompress(
-                    request.getAadhar_front_image()
-            );
+            byte[] aadharBack = hasBack
+                    ? ImageUtil.validateAndCompress(request.getAadhar_back_image())
+                    : null;
 
-            byte[] aadharBack = ImageUtil.validateAndCompress(
-                    request.getAadhar_back_image()
-            );
-
-            // 6. Save or update seller_details
-
+            // 8. Save or update seller_details
             SellerDetails details = sellerDetailsRepository
                     .findById(mobile)
                     .orElseGet(SellerDetails::new);
@@ -244,6 +290,7 @@ public class SellerServiceImpl implements SellerService {
             details.setEmail(request.getEmail().trim());
 
             details.setAddressLine1(request.getAddress_line1().trim());
+
             details.setAddressLine2(
                     request.getAddress_line2() == null
                             ? null
@@ -255,23 +302,18 @@ public class SellerServiceImpl implements SellerService {
             details.setCountry(request.getCountry().trim());
             details.setPincode(request.getPincode().trim());
 
-            // Preserve existing URLs until new upload completes.
-            // New URLs will be saved by a later callback if required.
-
+            // Preserve existing image URLs.
+            // Callback will update URLs after Google Drive upload.
             sellerDetailsRepository.save(details);
 
-            // 7. Update seller_master status
+            // 9. Update seller_master using JPA
+            seller.setName(request.getFull_name().trim());
+            seller.setShopName(shopName);
+            seller.setSellerStatus("SELLER_PAYMENT_PENDING");
 
-            jdbcTemplate.update(
-                    "UPDATE seller_master " +
-                    "SET name = ?, seller_status = ? WHERE mobile = ?",
-                    request.getFull_name().trim(),
-                    "SELLER_PAYMENT_PENDING",
-                    mobile
-            );
+            sellerMasterRepository.save(seller);
 
-            // 8. Trigger Google Apps Script asynchronously
-
+            // 10. Trigger Google Apps Script image upload
             imageUploadService.uploadImages(
                     mobile,
                     request.getFull_name().trim(),
@@ -289,18 +331,27 @@ public class SellerServiceImpl implements SellerService {
         } catch (Exception e) {
 
             throw new RuntimeException(
-                    "Seller registration failed: " + e.getMessage(), e
+                    "Seller registration failed: " + e.getMessage(),
+                    e
             );
         }
     }
-    
+
+    // =========================================================
+    // UPDATE SELLER IMAGE URLS
+    // =========================================================
+
     @Override
     @Transactional
     public ApiResponse updateSellerImageUrls(
             com.ck.ecommerce.dto.SellerImageCallbackRequest request) {
 
-        if (isBlank(request.getMobile())) {
-            return new ApiResponse(false, "Mobile is required", null);
+        if (request == null || isBlank(request.getMobile())) {
+            return new ApiResponse(
+                    false,
+                    "Mobile is required",
+                    null
+            );
         }
 
         SellerDetails details = sellerDetailsRepository
@@ -315,22 +366,21 @@ public class SellerServiceImpl implements SellerService {
             );
         }
 
-        if (request.getPersonal_photo_url() != null &&
-                !request.getPersonal_photo_url().isBlank()) {
-            details.setPersonalPhotoUrl(request.getPersonal_photo_url());
-        }
-
-        if (request.getAadhar_front_image_url() != null &&
-                !request.getAadhar_front_image_url().isBlank()) {
-            details.setAadharFrontImageUrl(
-                    request.getAadhar_front_image_url()
+        if (!isBlank(request.getPersonal_photo_url())) {
+            details.setPersonalPhotoUrl(
+                    request.getPersonal_photo_url().trim()
             );
         }
 
-        if (request.getAadhar_back_image_url() != null &&
-                !request.getAadhar_back_image_url().isBlank()) {
+        if (!isBlank(request.getAadhar_front_image_url())) {
+            details.setAadharFrontImageUrl(
+                    request.getAadhar_front_image_url().trim()
+            );
+        }
+
+        if (!isBlank(request.getAadhar_back_image_url())) {
             details.setAadharBackImageUrl(
-                    request.getAadhar_back_image_url()
+                    request.getAadhar_back_image_url().trim()
             );
         }
 
@@ -342,17 +392,26 @@ public class SellerServiceImpl implements SellerService {
                 "SELLER_PAYMENT_PENDING"
         );
     }
-    
+
+    // =========================================================
+    // GET SELLER PAYMENT DETAILS
+    // =========================================================
+
     @Override
+    @Transactional(readOnly = true)
     public SellerPaymentDetailsResponse getSellerPaymentDetails(String mobile) {
 
-        // First check mobile number exists
-        SellerMaster seller = sellerMasterRepository.findById(mobile)
+        if (isBlank(mobile)) {
+            throw new IllegalArgumentException("Mobile number is required");
+        }
+
+        SellerMaster seller = sellerMasterRepository.findById(mobile.trim())
                 .orElseThrow(() ->
-                        new RuntimeException("Seller not found with mobile: " + mobile)
+                        new IllegalArgumentException(
+                                "Seller mobile number not found"
+                        )
                 );
 
-        // Prepare response
         SellerPaymentDetailsResponse response =
                 new SellerPaymentDetailsResponse();
 
@@ -368,32 +427,29 @@ public class SellerServiceImpl implements SellerService {
         return response;
     }
 
-    private boolean isBlank(String value) {
-        return value == null || value.trim().isEmpty();
-    }
+    // =========================================================
+    // SUBMIT SELLER PAYMENT
+    // =========================================================
 
-    private boolean isPresent(
-            org.springframework.web.multipart.MultipartFile file) {
-        return file != null && !file.isEmpty();
-    }
-    
     @Override
     @Transactional
     public SellerPaymentSubmitResponse submitSellerPayment(
             SellerPaymentSubmitRequest request) {
 
         // 1. Validate mobile
-        String mobile = request.getMobile();
-
-        if (mobile == null || mobile.trim().isEmpty()) {
-            throw new IllegalArgumentException("Mobile number is required");
+        if (request == null || isBlank(request.getMobile())) {
+            throw new IllegalArgumentException(
+                    "Mobile number is required"
+            );
         }
 
-        mobile = mobile.trim();
+        String mobile = request.getMobile().trim();
 
         // 2. Validate amount object
         if (request.getAmount() == null) {
-            throw new IllegalArgumentException("Amount details are required");
+            throw new IllegalArgumentException(
+                    "Amount details are required"
+            );
         }
 
         Amount amount = request.getAmount();
@@ -431,10 +487,10 @@ public class SellerServiceImpl implements SellerService {
         }
 
         // 5. Validate payment status
-        if (request.getPayment_status() == null ||
-                request.getPayment_status().trim().isEmpty()) {
-
-            throw new IllegalArgumentException("Payment status is required");
+        if (isBlank(request.getPayment_status())) {
+            throw new IllegalArgumentException(
+                    "Payment status is required"
+            );
         }
 
         SellerPaymentStatus paymentStatus;
@@ -444,10 +500,12 @@ public class SellerServiceImpl implements SellerService {
                     request.getPayment_status().trim().toUpperCase()
             );
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid payment status");
+            throw new IllegalArgumentException(
+                    "Invalid payment status"
+            );
         }
 
-        // 6. Check seller exists in seller_master
+        // 6. Check seller exists
         SellerMaster seller = sellerMasterRepository.findById(mobile)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
@@ -460,27 +518,28 @@ public class SellerServiceImpl implements SellerService {
 
         if (paymentStatus == SellerPaymentStatus.TOPUP_PAYMENT) {
 
-            sellerStatus = SellerLoginStatus.TOPUP_AMOUNT_CONFIRMATION_PENDING
+            sellerStatus = SellerLoginStatus
+                    .TOPUP_AMOUNT_CONFIRMATION_PENDING
                     .getSellerStatus();
 
         } else {
 
-            sellerStatus = SellerLoginStatus.PAYMENT_CONFIRMATION_PENDING
+            sellerStatus = SellerLoginStatus
+                    .PAYMENT_CONFIRMATION_PENDING
                     .getSellerStatus();
         }
 
         // 8. Update seller_master
         LocalDateTime now = LocalDateTime.now();
 
-//        seller.setLastPaymentDate(now);
         seller.setSellerStatus(sellerStatus);
 
         sellerMasterRepository.save(seller);
 
         // 9. Generate payment ID
-        String paymentId = "CK" +
-                now.format(DateTimeFormatter.ofPattern("yyMMddHHmmss")) +
-                String.format("%02d", new SecureRandom().nextInt(100));
+        String paymentId = "CK"
+                + now.format(PAYMENT_DATE_FORMAT)
+                + String.format("%02d", SECURE_RANDOM.nextInt(100));
 
         // 10. Insert seller_payment_history
         SellerPaymentHistory history = new SellerPaymentHistory();
@@ -510,24 +569,27 @@ public class SellerServiceImpl implements SellerService {
                 adminUpiId
         );
     }
-    
+
+    // =========================================================
+    // CONFIRM SELLER PAYMENT
+    // =========================================================
+
     @Override
     @Transactional(readOnly = true)
     public SellerPaymentConfirmationResponse confirmSellerPayment(
             SellerPaymentConfirmationRequest request) {
 
         // 1. Validate request
-        if (request == null ||
-                request.getMobile() == null ||
-                request.getMobile().trim().isEmpty()) {
-
-            throw new IllegalArgumentException("Mobile number is required");
+        if (request == null || isBlank(request.getMobile())) {
+            throw new IllegalArgumentException(
+                    "Mobile number is required"
+            );
         }
 
-        if (request.getPaymentId() == null ||
-                request.getPaymentId().trim().isEmpty()) {
-
-            throw new IllegalArgumentException("Payment ID is required");
+        if (isBlank(request.getPaymentId())) {
+            throw new IllegalArgumentException(
+                    "Payment ID is required"
+            );
         }
 
         String mobile = request.getMobile().trim();
@@ -536,14 +598,20 @@ public class SellerServiceImpl implements SellerService {
         // 2. Check seller mobile exists
         SellerMaster seller = sellerMasterRepository.findById(mobile)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Seller mobile number not found"));
+                        new IllegalArgumentException(
+                                "Seller mobile number not found"
+                        )
+                );
 
         // 3. Find payment history using payment ID and mobile
         SellerPaymentHistory history =
                 sellerPaymentHistoryRepository
                         .findByPaymentIdAndMobile(paymentId, mobile)
                         .orElseThrow(() ->
-                                new IllegalArgumentException("Payment ID not found"));
+                                new IllegalArgumentException(
+                                        "Payment ID not found"
+                                )
+                        );
 
         // 4. Prepare response
         SellerPaymentConfirmationResponse response =
@@ -574,8 +642,78 @@ public class SellerServiceImpl implements SellerService {
                 );
 
         // 6. Trigger asynchronous notification
-        sellerPaymentNotificationService.sendPaymentNotification(googleRequest);
+        sellerPaymentNotificationService.sendPaymentNotification(
+                googleRequest
+        );
 
         return response;
+    }
+    
+    @Override
+    @Transactional(readOnly = true)
+    public ApiResponse checkShopNameAvailability(String shopName) {
+
+        if (isBlank(shopName)) {
+            return new ApiResponse(
+                    false,
+                    "Shop name is required",
+                    null
+            );
+        }
+
+        // Trim leading and trailing spaces
+        shopName = shopName.trim();
+
+        // Validate allowed characters
+        if (!shopName.matches("^[a-zA-Z0-9]+( +[a-zA-Z0-9]+)*$")) {
+            return new ApiResponse(
+                    false,
+                    "Shop name can contain only letters, numbers and spaces",
+                    null
+            );
+        }
+
+        // Normalize shop name
+        shopName = shopName.replaceAll(" +", "-");
+
+        if (shopName.length() > 150) {
+            return new ApiResponse(
+                    false,
+                    "Shop name cannot exceed 150 characters",
+                    null
+            );
+        }
+
+        // Check existing shop name
+        boolean exists =
+                sellerMasterRepository.existsByShopNameIgnoreCase(shopName);
+
+        if (exists) {
+            return new ApiResponse(
+                    false,
+                    "Shop name is already taken",
+                    null
+            );
+        }
+
+        return new ApiResponse(
+                true,
+                "Shop name is available",
+                shopName
+        );
+    }
+
+    // =========================================================
+    // COMMON HELPER METHODS
+    // =========================================================
+
+    private boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    private boolean isPresent(
+            org.springframework.web.multipart.MultipartFile file) {
+
+        return file != null && !file.isEmpty();
     }
 }

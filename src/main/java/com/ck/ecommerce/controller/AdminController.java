@@ -1,6 +1,9 @@
 package com.ck.ecommerce.controller;
 
+import java.util.Map;
+
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -11,6 +14,7 @@ import com.ck.ecommerce.dto.AdminPaymentDetailsResponse;
 import com.ck.ecommerce.dto.AdminPaymentRequest;
 import com.ck.ecommerce.dto.ApiResponse;
 import com.ck.ecommerce.dto.SellerOnboardRequest;
+import com.ck.ecommerce.dto.SendSellerBillMailRequest;
 import com.ck.ecommerce.service.AdminService;
 
 @RestController
@@ -52,6 +56,52 @@ public class AdminController {
             @RequestBody AdminPaymentRequest request) {
 
         String response = adminService.approvePayment(request);
+
+        return ResponseEntity.ok(response);
+    }
+    
+    @PostMapping("/sendSellerBillMail")
+    public ResponseEntity<?> sendSellerBillMail(
+            @RequestBody SendSellerBillMailRequest request) {
+
+        try {
+
+            String response = adminService.sendSellerBillMail(
+                    request.getPaymentId()
+            );
+
+            return ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(response);
+
+        } catch (IllegalArgumentException e) {
+
+            return ResponseEntity.badRequest().body(
+                    Map.of(
+                            "status", false,
+                            "message", e.getMessage()
+                    )
+            );
+
+        } catch (Exception e) {
+
+            return ResponseEntity.internalServerError().body(
+                    Map.of(
+                            "status", false,
+                            "message", "Failed to send seller bill",
+                            "error", e.getMessage() != null
+                                    ? e.getMessage() : "Unknown error"
+                    )
+            );
+        }
+    }
+    
+    @PostMapping("/resetSellerPassword")
+    public ResponseEntity<ApiResponse> resetSellerPassword(
+            @RequestBody Map<String, String> request) {
+
+        ApiResponse response =
+                adminService.resetSellerPassword(request.get("mobile"));
 
         return ResponseEntity.ok(response);
     }

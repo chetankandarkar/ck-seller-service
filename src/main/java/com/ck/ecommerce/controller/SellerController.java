@@ -2,6 +2,7 @@ package com.ck.ecommerce.controller;
 
 import com.ck.ecommerce.dto.ApiResponse;
 import com.ck.ecommerce.dto.SellerEnquiryRequest;
+import com.ck.ecommerce.dto.SellerImageCallbackRequest;
 import com.ck.ecommerce.dto.SellerPaymentConfirmationRequest;
 import com.ck.ecommerce.dto.SellerPaymentConfirmationResponse;
 import com.ck.ecommerce.dto.SellerPaymentDetailsResponse;
@@ -50,7 +51,7 @@ public class SellerController {
     
     @PostMapping("/seller-registration/images-callback")
     public ApiResponse updateSellerImageUrls(
-            @RequestBody com.ck.ecommerce.dto.SellerImageCallbackRequest request) {
+            @RequestBody SellerImageCallbackRequest request) {
 
         return sellerService.updateSellerImageUrls(request);
     }
@@ -82,6 +83,16 @@ public class SellerController {
 
         SellerPaymentConfirmationResponse response =
                 sellerService.confirmSellerPayment(request);
+
+        return ResponseEntity.ok(response);
+    }
+    
+    @GetMapping("/checkShopNameAvailability")
+    public ResponseEntity<ApiResponse> checkShopNameAvailability(
+            @RequestParam String shopName) {
+
+        ApiResponse response =
+                sellerService.checkShopNameAvailability(shopName);
 
         return ResponseEntity.ok(response);
     }

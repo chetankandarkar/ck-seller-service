@@ -23,5 +23,7 @@ public interface SellerService {
 	SellerPaymentSubmitResponse submitSellerPayment(SellerPaymentSubmitRequest request);
 	
 	SellerPaymentConfirmationResponse confirmSellerPayment(SellerPaymentConfirmationRequest request);
+	
+	ApiResponse checkShopNameAvailability(String shopName);
 
 }

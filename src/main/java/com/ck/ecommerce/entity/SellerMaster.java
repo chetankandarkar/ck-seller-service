@@ -22,6 +22,9 @@ public class SellerMaster {
 
     @Column(length = 150)
     private String email;
+    
+    @Column(name = "shop_name")
+    private String shopName;
 
     @Column(name = "password_hash", nullable = false)
     private String passwordHash;
@@ -40,6 +43,9 @@ public class SellerMaster {
 
     @Column(name = "topup_amount")
     private BigDecimal topupAmount;
+    
+    @Column(name = "additional_amount")
+    private BigDecimal additionalAmount;
     
     @Column(name = "total_payable_amount")
     private BigDecimal totalPayableAmount;
@@ -61,6 +67,9 @@ public class SellerMaster {
 
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
+    
+    @Column(name = "last_login_date")
+    private LocalDateTime lastLoginDate;
 
     @PrePersist
     public void beforeSave() {

@@ -1,10 +1,15 @@
 package com.ck.ecommerce.repository;
 
-import com.ck.ecommerce.entity.SellerPaymentHistory;
-import org.springframework.data.jpa.repository.JpaRepository;
-
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.ck.ecommerce.entity.SellerPaymentHistory;
 
 public interface SellerPaymentHistoryRepository
         extends JpaRepository<SellerPaymentHistory, String> {
@@ -15,5 +20,14 @@ public interface SellerPaymentHistoryRepository
             String paymentId, String mobile);
     
     Optional<SellerPaymentHistory> findByPaymentId(String paymentId);
+    
+    @Modifying
+    @Transactional
+    @Query("""
+        UPDATE SellerPaymentHistory p
+        SET p.billSentCount = COALESCE(p.billSentCount, 0) + 1
+        WHERE p.paymentId = :paymentId
+    """)
+    int incrementBillSentCount(@Param("paymentId") String paymentId);
 
 }

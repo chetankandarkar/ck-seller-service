@@ -37,6 +37,9 @@ public class SellerPaymentHistory {
 
     @Column(name = "topup_amount", precision = 12, scale = 2)
     private BigDecimal topupAmount;
+    
+    @Column(name = "additional_amount", precision = 12, scale = 2)
+    private BigDecimal additionalAmount;
 
     @Column(name = "total_amount", precision = 12, scale = 2)
     private BigDecimal totalAmount;
@@ -46,6 +49,9 @@ public class SellerPaymentHistory {
 
     @Column(name = "admin_confirmation", length = 30)
     private String adminConfirmation;
+    
+    @Column(name = "bill_sent_count")
+    private Integer billSentCount = 0;
 
     @PrePersist
     public void beforeSave() {

@@ -8,8 +8,9 @@ public class SellerRegistrationRequest {
     private String mobile;
     private String full_name;
     private String email;
+    private String shop_name;
 
-    private String address_line1;
+	private String address_line1;
     private String address_line2;
 
     private String city;
@@ -30,6 +31,14 @@ public class SellerRegistrationRequest {
 
     public String getEmail() { return email; }
     public void setEmail(String email) { this.email = email; }
+    
+
+    public String getShop_name() {
+		return shop_name;
+	}
+	public void setShop_name(String shop_name) {
+		this.shop_name = shop_name;
+	}
 
     public String getAddress_line1() { return address_line1; }
     public void setAddress_line1(String address_line1) { this.address_line1 = address_line1; }
