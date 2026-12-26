@@ -1,4 +1,3 @@
-
 package com.ck.ecommerce.service.impl;
 
 import java.math.BigDecimal;
@@ -16,18 +15,25 @@ import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 
+import com.ck.ecommerce.config.GoogleScriptUrlCache;
+import com.ck.ecommerce.dto.AddAmountRequest;
 import com.ck.ecommerce.dto.AdminPaymentDetailsResponse;
 import com.ck.ecommerce.dto.AdminPaymentRequest;
 import com.ck.ecommerce.dto.ApiResponse;
+import com.ck.ecommerce.dto.RejectPaymentRequest;
+import com.ck.ecommerce.dto.SellerAmountResponse;
 import com.ck.ecommerce.dto.SellerOnboardRequest;
+import com.ck.ecommerce.dto.UpdateSellerStatusRequest;
 import com.ck.ecommerce.entity.SellerEnquiry;
 import com.ck.ecommerce.entity.SellerMaster;
 import com.ck.ecommerce.entity.SellerPaymentHistory;
+import com.ck.ecommerce.enums.SellerLoginStatus;
 import com.ck.ecommerce.event.SellerOnboardEvent;
 import com.ck.ecommerce.repository.SellerEnquiryRepository;
 import com.ck.ecommerce.repository.SellerMasterRepository;
@@ -40,765 +46,886 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class AdminServiceImpl implements AdminService {
 
-    private final SellerEnquiryRepository enquiryRepository;
-    private final SellerMasterRepository sellerMasterRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final ApplicationEventPublisher eventPublisher;
-    private final SellerPaymentHistoryRepository sellerPaymentHistoryRepository;
-    private final ObjectMapper objectMapper;
-    private final RestClient restClient;
+	private final SellerEnquiryRepository enquiryRepository;
+	private final SellerMasterRepository sellerMasterRepository;
+	private final PasswordEncoder passwordEncoder;
+	private final ApplicationEventPublisher eventPublisher;
+	private final SellerPaymentHistoryRepository sellerPaymentHistoryRepository;
+	private final ObjectMapper objectMapper;
+	private final RestClient restClient;
 
-    @Value("${seller.bill.gscript.url}")
-    private String sellerBillGscriptUrl;
+	@Value("${seller.bill.secret-key}")
+	private String sellerBillSecretKey;
 
-    @Value("${seller.bill.secret-key}")
-    private String sellerBillSecretKey;
+	@Value("${seller.registration.amount}")
+	private BigDecimal registrationAmount;
 
+	@Value("${seller.product.price}")
+	private BigDecimal productPrice;
 
-    @Value("${seller.registration.amount}")
-    private BigDecimal registrationAmount;
+	@Value("${ck.ecommerce.app.url}")
+	private String ecommerceUrl;
 
-    @Value("${seller.product.price}")
-    private BigDecimal productPrice;
+	private static final String CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
-    @Value("${ck.ecommerce.app.url}")
-    private String ecommerceUrl;
+	private static final SecureRandom RANDOM = new SecureRandom();
 
-    private static final String CHARACTERS =
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+	private final GoogleScriptUrlCache googleScriptUrlCache;
 
-    private static final SecureRandom RANDOM = new SecureRandom();
+	public AdminServiceImpl(SellerEnquiryRepository enquiryRepository, SellerMasterRepository sellerMasterRepository,
+			PasswordEncoder passwordEncoder, ApplicationEventPublisher eventPublisher,
+			SellerPaymentHistoryRepository sellerPaymentHistoryRepository, ObjectMapper objectMapper,
+			RestClient restClient, GoogleScriptUrlCache googleScriptUrlCache) {
 
-    public AdminServiceImpl(
-            SellerEnquiryRepository enquiryRepository,
-            SellerMasterRepository sellerMasterRepository,
-            PasswordEncoder passwordEncoder,
-            ApplicationEventPublisher eventPublisher,
-            SellerPaymentHistoryRepository sellerPaymentHistoryRepository,
-            ObjectMapper objectMapper,
-            RestClient restClient) {
-
-        this.enquiryRepository = enquiryRepository;
-        this.sellerMasterRepository = sellerMasterRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.eventPublisher = eventPublisher;
-        this.sellerPaymentHistoryRepository = sellerPaymentHistoryRepository;
-		this.objectMapper = new ObjectMapper();
+		this.enquiryRepository = enquiryRepository;
+		this.sellerMasterRepository = sellerMasterRepository;
+		this.passwordEncoder = passwordEncoder;
+		this.eventPublisher = eventPublisher;
+		this.sellerPaymentHistoryRepository = sellerPaymentHistoryRepository;
+		this.objectMapper = objectMapper;
 		this.restClient = restClient;
-    }
-
-    @Override
-    @Transactional
-    public ApiResponse sellerOnboard(SellerOnboardRequest request) {
-
-        // 1. Validate mobile number
-        if (request.mobile() == null || request.mobile().isBlank()) {
-            return new ApiResponse(
-                    false,
-                    "Mobile number is required",
-                    null
-            );
-        }
-
-        // 2. Validate total products
-        if (request.totalProducts() == null || request.totalProducts() < 0) {
-            return new ApiResponse(
-                    false,
-                    "Invalid total products",
-                    null
-            );
-        }
-
-        String mobile = request.mobile().trim();
-
-        // 3. Check seller already exists
-        if (sellerMasterRepository.existsById(mobile)) {
-            return new ApiResponse(
-                    false,
-                    "Seller already onboarded",
-                    null
-            );
-        }
-
-        // 4. Find seller enquiry
-        SellerEnquiry enquiry = enquiryRepository.findById(mobile)
-                .orElse(null);
-
-        if (enquiry == null) {
-            return new ApiResponse(
-                    false,
-                    "Seller enquiry not found",
-                    null
-            );
-        }
-
-        // 5. Fetch seller information
-        String name = enquiry.getName();
-
-        String email = enquiry.getEmail() == null
-                ? ""
-                : enquiry.getEmail().trim();
-
-        // 6. Generate 8-character alphanumeric password
-        String temporaryPassword = generatePassword();
-
-        // 7. Calculate monthly payable amount
-        BigDecimal monthlyAmount = productPrice.multiply(
-                BigDecimal.valueOf(request.totalProducts())
-        );
-
-        // 8. Calculate total payable amount
-        BigDecimal totalPayableAmount =
-                registrationAmount.add(monthlyAmount);
-
-        // 9. Create seller master record
-        SellerMaster seller = new SellerMaster();
-
-        seller.setMobile(mobile);
-        seller.setName(name);
-        seller.setEmail(email);
-
-        // Store encrypted password
-        seller.setPasswordHash(
-                passwordEncoder.encode(temporaryPassword)
-        );
-
-        seller.setTotalProducts(request.totalProducts());
-        seller.setRegistrationAmount(registrationAmount);
-        seller.setMonthlyPayableAmount(monthlyAmount);
-        seller.setTotalPayableAmount(totalPayableAmount);
-        seller.setSellerStatus("NEW_SELLER");
-
-        // 10. Save seller in database
-        SellerMaster savedSeller =
-                sellerMasterRepository.save(seller);
-
-        // 11. Update seller enquiry status
-        enquiry.setEnquiryStatus("ONBOARDED");
-
-        enquiryRepository.save(enquiry);
-
-        // 12. Publish email event
-        // Listener executes asynchronously AFTER transaction commit
-        SellerOnboardEvent event = new SellerOnboardEvent(
-                savedSeller.getName(),
-                savedSeller.getMobile(),
-                savedSeller.getEmail(),
-                temporaryPassword,
-                savedSeller.getTotalProducts(),
-                savedSeller.getRegistrationAmount(),
-                savedSeller.getMonthlyPayableAmount(),
-                savedSeller.getTotalPayableAmount(),
-                ecommerceUrl
-        );
-
-        eventPublisher.publishEvent(event);
-
-        // 13. Return success response
-        return new ApiResponse(
-                true,
-                "Seller onboarded successfully",
-                temporaryPassword
-        );
-    }
-
-    // Generate random 8-character alphanumeric password
-    private String generatePassword() {
-
-        StringBuilder password = new StringBuilder(8);
-
-        for (int i = 0; i < 8; i++) {
-
-            int index = RANDOM.nextInt(CHARACTERS.length());
-
-            password.append(CHARACTERS.charAt(index));
-        }
-
-        return password.toString();
-    }
-    
-    @Override
-    @Transactional(readOnly = true)
-    public AdminPaymentDetailsResponse getPaymentDetails(
-            AdminPaymentRequest request) {
-
-        // 1. Validate payment ID
-        if (request == null ||
-                request.getPaymentId() == null ||
-                request.getPaymentId().trim().isEmpty()) {
-
-            throw new IllegalArgumentException("Payment ID is required");
-        }
-
-        String paymentId = request.getPaymentId().trim();
-
-        // 2. Check payment ID
-        SellerPaymentHistory history =
-                sellerPaymentHistoryRepository.findByPaymentId(paymentId)
-                        .orElseThrow(() ->
-                                new IllegalArgumentException("Payment ID not found"));
+		this.googleScriptUrlCache = googleScriptUrlCache;
+	}
 
-        // 3. Get seller details
-        SellerMaster seller = sellerMasterRepository.findById(history.getMobile())
-                .orElseThrow(() ->
-                        new IllegalArgumentException("Seller mobile number not found"));
+	@Override
+	@Transactional
+	public ApiResponse<?>sellerOnboard(SellerOnboardRequest request) {
 
-        // 4. Prepare response
-        AdminPaymentDetailsResponse response =
-                new AdminPaymentDetailsResponse();
-
-        // Payment history details
-        response.setPaymentId(history.getPaymentId());
-        response.setMobile(history.getMobile());
-        response.setName(history.getName());
-        response.setEmail(history.getEmail());
-        response.setDescription(history.getDescription());
+		// 1. Validate mobile number
+		if (request.mobile() == null || request.mobile().isBlank()) {
+			return new ApiResponse<>(false, "Mobile number is required", null);
+		}
 
-        response.setRegistrationAmount(history.getRegistrationAmount());
-        response.setMonthlyAmount(history.getMonthlyAmount());
-        response.setTopupAmount(history.getTopupAmount());
-        response.setTotalAmount(history.getTotalAmount());
+		// 2. Validate total products
+		if (request.totalProducts() == null || request.totalProducts() < 0) {
+			return new ApiResponse<>(false, "Invalid total products", null);
+		}
 
-        response.setPaymentDate(history.getPaymentDate());
-        response.setAdminConfirmation(history.getAdminConfirmation());
+		String mobile = request.mobile().trim();
 
-        // Seller master details
-        response.setTotalProducts(seller.getTotalProducts());
-        response.setTotalPayableAmount(seller.getTotalPayableAmount());
-        response.setLastPaymentDate(seller.getLastPaymentDate());
-        response.setPlanExpiryDate(seller.getPlanExpiryDate());
-        response.setSellerStatus(seller.getSellerStatus());
+		// 3. Check seller already exists
+		if (sellerMasterRepository.existsById(mobile)) {
+			return new ApiResponse<>(false, "Seller already onboarded", null);
+		}
 
-        return response;
-    }
-    
-    @Override
-    @Transactional
-    public String approvePayment(AdminPaymentRequest request) {
+		// 4. Find seller enquiry
+		SellerEnquiry enquiry = enquiryRepository.findById(mobile).orElse(null);
 
-        // 1. Validate payment ID
-        if (request == null ||
-                request.getPaymentId() == null ||
-                request.getPaymentId().trim().isEmpty()) {
+		if (enquiry == null) {
+			return new ApiResponse<>(false, "Seller enquiry not found", null);
+		}
 
-            throw new IllegalArgumentException("Payment ID is required");
-        }
+		// 5. Fetch seller information
+		String name = enquiry.getName();
 
-        String paymentId = request.getPaymentId().trim();
+		String email = enquiry.getEmail() == null ? "" : enquiry.getEmail().trim();
 
-        // 2. Find payment history
-        SellerPaymentHistory history =
-                sellerPaymentHistoryRepository.findByPaymentId(paymentId)
-                        .orElseThrow(() ->
-                                new IllegalArgumentException("Payment ID not found"));
+		// 6. Generate 8-character alphanumeric password
+		String temporaryPassword = generatePassword();
 
-        // 3. Check payment confirmation status
-        if ("APPROVED".equalsIgnoreCase(history.getAdminConfirmation())) {
-            throw new IllegalArgumentException("Payment is already approved");
-        }
+		// 7. Calculate monthly payable amount
+		BigDecimal monthlyAmount = productPrice.multiply(BigDecimal.valueOf(request.totalProducts()));
 
-        // 4. Find seller
-        SellerMaster seller = sellerMasterRepository.findById(history.getMobile())
-                .orElseThrow(() ->
-                        new IllegalArgumentException("Seller mobile number not found"));
+		// 8. Calculate total payable amount
+		BigDecimal totalPayableAmount = registrationAmount.add(monthlyAmount);
 
-        // 5. Get payment details
-        String description = history.getDescription();
+		// 9. Create seller master record
+		SellerMaster seller = new SellerMaster();
 
-        if (description == null || description.trim().isEmpty()) {
-            throw new IllegalArgumentException("Payment description is missing");
-        }
+		seller.setMobile(mobile);
+		seller.setName(name);
+		seller.setEmail(email);
 
-        LocalDateTime paymentDate = history.getPaymentDate();
+		// Store encrypted password
+		seller.setPasswordHash(passwordEncoder.encode(temporaryPassword));
 
-        if (paymentDate == null) {
-            throw new IllegalArgumentException("Payment date is missing");
-        }
+		seller.setTotalProducts(request.totalProducts());
+		seller.setRegistrationAmount(registrationAmount);
+		seller.setMonthlyPayableAmount(monthlyAmount);
+		seller.setTotalPayableAmount(totalPayableAmount);
+		seller.setSellerStatus("NEW_SELLER");
 
-        // 6. Calculate plan expiry date
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
+		// 10. Save seller in database
+		SellerMaster savedSeller = sellerMasterRepository.save(seller);
 
-        LocalDateTime currentExpiry = seller.getPlanExpiryDate();
+		// 11. Update seller enquiry status
+		enquiry.setEnquiryStatus("ONBOARDED");
 
-        LocalDateTime newExpiry = currentExpiry;
+		enquiryRepository.save(enquiry);
 
-        switch (description.trim().toUpperCase()) {
+		// 12. Publish email event
+		// Listener executes asynchronously AFTER transaction commit
+		SellerOnboardEvent event = new SellerOnboardEvent(savedSeller.getName(), savedSeller.getMobile(),
+				savedSeller.getEmail(), temporaryPassword, savedSeller.getTotalProducts(),
+				savedSeller.getRegistrationAmount(), savedSeller.getMonthlyPayableAmount(),
+				savedSeller.getTotalPayableAmount(), ecommerceUrl);
 
-            case "NEW_SELLER_PAYMENT":
+		eventPublisher.publishEvent(event);
 
-                // 30 days including today
-                newExpiry = today.plusDays(29).atTime(LocalTime.MAX);
-                break;
+		// 13. Return success response
+		return new ApiResponse<>(true, "Seller onboarded successfully", temporaryPassword);
+	}
 
-            case "MONTHLY_PAYMENT":
+	// Generate random 8-character alphanumeric password
+	private String generatePassword() {
 
-                if (currentExpiry != null &&
-                        !currentExpiry.toLocalDate().isBefore(today)) {
+		StringBuilder password = new StringBuilder(8);
 
-                    // Existing expiry is today or in future
-                    newExpiry = currentExpiry.toLocalDate()
-                            .plusDays(30)
-                            .atTime(LocalTime.MAX);
+		for (int i = 0; i < 8; i++) {
 
-                } else {
+			int index = RANDOM.nextInt(CHARACTERS.length());
 
-                    // Expired or no existing expiry
-                    newExpiry = today.plusDays(29).atTime(LocalTime.MAX);
-                }
-                break;
+			password.append(CHARACTERS.charAt(index));
+		}
 
-            case "QUATERLY_PAYMENT":
+		return password.toString();
+	}
 
-                if (currentExpiry != null &&
-                        !currentExpiry.toLocalDate().isBefore(today)) {
+	@Override
+	@Transactional(readOnly = true)
+	public AdminPaymentDetailsResponse getPaymentDetails(AdminPaymentRequest request) {
 
-                    newExpiry = currentExpiry.toLocalDate()
-                            .plusDays(90)
-                            .atTime(LocalTime.MAX);
+		// 1. Validate payment ID
+		if (request == null || request.getPaymentId() == null || request.getPaymentId().trim().isEmpty()) {
 
-                } else {
+			throw new IllegalArgumentException("Payment ID is required");
+		}
 
-                    newExpiry = today.plusDays(89).atTime(LocalTime.MAX);
-                }
-                break;
+		String paymentId = request.getPaymentId().trim();
 
-            case "YEARLY_PAYMENT":
+		// 2. Check payment ID
+		SellerPaymentHistory history = sellerPaymentHistoryRepository.findByPaymentId(paymentId)
+				.orElseThrow(() -> new IllegalArgumentException("Payment ID not found"));
 
-                if (currentExpiry != null &&
-                        !currentExpiry.toLocalDate().isBefore(today)) {
+		// 3. Get seller details
+		SellerMaster seller = sellerMasterRepository.findById(history.getMobile())
+				.orElseThrow(() -> new IllegalArgumentException("Seller mobile number not found"));
 
-                    newExpiry = currentExpiry.toLocalDate()
-                            .plusDays(365)
-                            .atTime(LocalTime.MAX);
+		// 4. Prepare response
+		AdminPaymentDetailsResponse response = new AdminPaymentDetailsResponse();
 
-                } else {
+		// Payment history details
+		response.setPaymentId(history.getPaymentId());
+		response.setMobile(history.getMobile());
+		response.setName(history.getName());
+		response.setEmail(history.getEmail());
+		response.setDescription(history.getDescription());
 
-                    newExpiry = today.plusDays(364).atTime(LocalTime.MAX);
-                }
-                break;
+		response.setRegistrationAmount(history.getRegistrationAmount());
+		response.setMonthlyAmount(history.getMonthlyAmount());
+		response.setTopupAmount(history.getTopupAmount());
+		response.setAdditionalAmount(history.getAdditionalAmount());
+		response.setTotalAmount(history.getTotalAmount());
 
-            case "TOPUP_PAYMENT":
+		response.setPaymentDate(history.getPaymentDate());
+		response.setAdminConfirmation(history.getAdminConfirmation());
 
-                // Do not change plan expiry date
-                break;
+		// Seller master details
+		response.setTotalProducts(seller.getTotalProducts());
+		response.setTotalPayableAmount(seller.getTotalPayableAmount());
+		response.setLastPaymentDate(seller.getLastPaymentDate());
+		response.setPlanExpiryDate(seller.getPlanExpiryDate());
+		response.setSellerStatus(seller.getSellerStatus());
 
-            default:
+		return response;
+	}
 
-                throw new IllegalArgumentException(
-                        "Invalid payment description: " + description);
-        }
+	@Override
+	@Transactional
+	public String approvePayment(AdminPaymentRequest request) {
 
-        // 7. Update seller master
-        if (!"TOPUP_PAYMENT".equalsIgnoreCase(description.trim())) {
-            seller.setPlanExpiryDate(newExpiry);
-        }
+		// 1. Validate payment ID
+		if (request == null || request.getPaymentId() == null || request.getPaymentId().trim().isEmpty()) {
 
-        seller.setLastPaymentDate(paymentDate);
-        seller.setSellerStatus("ACTIVE");
+			throw new IllegalArgumentException("Payment ID is required");
+		}
 
+		String paymentId = request.getPaymentId().trim();
 
-        // 8. Update payment history
-        history.setAdminConfirmation("APPROVED");
-        
-        updatePaymentHistory(seller);
-        
-     // 7. Update seller payment balances
+		// 2. Find payment history
+		SellerPaymentHistory history = sellerPaymentHistoryRepository.findByPaymentId(paymentId)
+				.orElseThrow(() -> new IllegalArgumentException("Payment ID not found"));
 
-        BigDecimal zero = BigDecimal.ZERO;
+		// 3. Check payment confirmation status
+		if ("APPROVED".equalsIgnoreCase(history.getAdminConfirmation())) {
+			throw new IllegalArgumentException("Payment is already approved");
+		}
 
-        BigDecimal registrationAmount =
-                history.getRegistrationAmount() != null
-                        ? history.getRegistrationAmount() : zero;
+		// 4. Find seller
+		SellerMaster seller = sellerMasterRepository.findById(history.getMobile())
+				.orElseThrow(() -> new IllegalArgumentException("Seller mobile number not found"));
 
-        BigDecimal monthlyAmount =
-                history.getMonthlyAmount() != null
-                        ? history.getMonthlyAmount() : zero;
+		// 5. Get payment details
+		String description = history.getDescription();
 
-        BigDecimal topupAmount =
-                history.getTopupAmount() != null
-                        ? history.getTopupAmount() : zero;
+		if (description == null || description.trim().isEmpty()) {
+			throw new IllegalArgumentException("Payment description is missing");
+		}
 
-        BigDecimal totalAmount =
-                history.getTotalAmount() != null
-                        ? history.getTotalAmount() : zero;
+		LocalDateTime paymentDate = history.getPaymentDate();
 
-        BigDecimal existingRegistrationAmount =
-                seller.getRegistrationAmount() != null
-                        ? seller.getRegistrationAmount() : zero;
+		if (paymentDate == null) {
+			throw new IllegalArgumentException("Payment date is missing");
+		}
 
-        BigDecimal existingMonthlyAmount =
-                seller.getMonthlyPayableAmount() != null
-                        ? seller.getMonthlyPayableAmount() : zero;
+		// 6. Calculate plan expiry date
+		LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
 
-        BigDecimal existingTopupAmount =
-                seller.getTopupAmount() != null
-                        ? seller.getTopupAmount() : zero;
+		LocalDateTime currentExpiry = seller.getPlanExpiryDate();
 
-        BigDecimal existingTotalPayableAmount =
-                seller.getTotalPayableAmount() != null
-                        ? seller.getTotalPayableAmount() : zero;
+		LocalDateTime newExpiry = currentExpiry;
 
-        switch (description.trim().toUpperCase()) {
+		switch (description.trim().toUpperCase()) {
 
-            case "NEW_SELLER_PAYMENT":
+		case "NEW_SELLER_PAYMENT":
 
-                seller.setRegistrationAmount(
-                        existingRegistrationAmount.subtract(registrationAmount)
-                );
+			// 30 days including today
+			newExpiry = today.plusDays(29).atTime(LocalTime.MAX);
+			break;
 
-                seller.setMonthlyPayableAmount(
-                        existingMonthlyAmount.subtract(
-                                totalAmount.subtract(registrationAmount)
-                        )
-                );
+		case "MONTHLY_PAYMENT":
 
-                seller.setTotalPayableAmount(
-                        existingTotalPayableAmount.subtract(totalAmount)
-                );
+			if (currentExpiry != null && !currentExpiry.toLocalDate().isBefore(today)) {
 
-                break;
+				// Existing expiry is today or in future
+				newExpiry = currentExpiry.toLocalDate().plusDays(30).atTime(LocalTime.MAX);
 
-            case "MONTHLY_PAYMENT":
+			} else {
 
-                seller.setRegistrationAmount(zero);
+				// Expired or no existing expiry
+				newExpiry = today.plusDays(29).atTime(LocalTime.MAX);
+			}
+			break;
 
-                seller.setMonthlyPayableAmount(
-                        existingMonthlyAmount.subtract(monthlyAmount)
-                );
+		case "QUATERLY_PAYMENT":
 
-                seller.setTotalPayableAmount(
-                        existingTotalPayableAmount.subtract(totalAmount)
-                );
+			if (currentExpiry != null && !currentExpiry.toLocalDate().isBefore(today)) {
 
-                break;
+				newExpiry = currentExpiry.toLocalDate().plusDays(90).atTime(LocalTime.MAX);
 
-            case "QUATERLY_PAYMENT":
-            case "YEARLY_PAYMENT":
+			} else {
 
-                seller.setRegistrationAmount(zero);
-                seller.setMonthlyPayableAmount(zero);
-                seller.setTotalPayableAmount(zero);
+				newExpiry = today.plusDays(89).atTime(LocalTime.MAX);
+			}
+			break;
 
-                break;
+		case "YEARLY_PAYMENT":
 
-            case "TOPUP_PAYMENT":
+			if (currentExpiry != null && !currentExpiry.toLocalDate().isBefore(today)) {
 
-                seller.setTopupAmount(
-                        existingTopupAmount.subtract(topupAmount)
-                );
+				newExpiry = currentExpiry.toLocalDate().plusDays(365).atTime(LocalTime.MAX);
 
-                break;
+			} else {
 
-            default:
-                throw new IllegalArgumentException(
-                        "Invalid payment description: " + description);
-        }
+				newExpiry = today.plusDays(364).atTime(LocalTime.MAX);
+			}
+			break;
 
-        sellerMasterRepository.save(seller);
-        sellerPaymentHistoryRepository.save(history);
+		case "TOPUP_PAYMENT":
+		case "ADDITIONAL_PAYMENT":
 
-        return "Payment approved successfully";
-    }
-    
-    private void updatePaymentHistory(SellerMaster seller) {
+			break;
 
-        try {
+		default:
 
-            LinkedHashMap<String, String> paymentHistoryMap =
-                    new LinkedHashMap<>();
+			throw new IllegalArgumentException("Invalid payment description: " + description);
+		}
 
-            // 1. Read existing payment history
-            if (seller.getPaymentHistory() != null
-                    && !seller.getPaymentHistory().isBlank()) {
+		// 7. Update seller master
+		if (!"TOPUP_PAYMENT".equalsIgnoreCase(description.trim())
+		        && !"ADDITIONAL_PAYMENT".equalsIgnoreCase(description.trim())) {
 
-                Map<?, ?> existingHistory = objectMapper.readValue(
-                        seller.getPaymentHistory(),
-                        Map.class
-                );
+		    seller.setPlanExpiryDate(newExpiry);
+		}
 
-                existingHistory.forEach((key, value) ->
-                        paymentHistoryMap.put(
-                                String.valueOf(key),
-                                String.valueOf(value)
-                        )
-                );
-            }
+		seller.setLastPaymentDate(paymentDate);
+		seller.setSellerStatus("ACTIVE");
 
-            // 2. Capture existing seller_master amounts BEFORE deduction
-            Map<String, Object> amountDetails = new LinkedHashMap<>();
+		// 8. Update payment history
+		history.setAdminConfirmation("APPROVED");
 
-            amountDetails.put(
-                    "registration_amount",
-                    seller.getRegistrationAmount()
-            );
+		updatePaymentHistory(seller);
 
-            amountDetails.put(
-                    "monthly_payable_amount",
-                    seller.getMonthlyPayableAmount()
-            );
+		// 7. Update seller payment balances
 
-            amountDetails.put(
-                    "topup_amount",
-                    seller.getTopupAmount()
-            );
+		BigDecimal zero = BigDecimal.ZERO;
 
-            amountDetails.put(
-                    "total_payable_amount",
-                    seller.getTotalPayableAmount()
-            );
+		BigDecimal registrationAmount = history.getRegistrationAmount() != null ? history.getRegistrationAmount()
+				: zero;
 
-            // 3. Convert amount details into JSON string
-            String amountJson = objectMapper.writeValueAsString(amountDetails);
+		BigDecimal monthlyAmount = history.getMonthlyAmount() != null ? history.getMonthlyAmount() : zero;
 
-            // 4. Generate timestamp key
-            String timestamp = LocalDateTime.now(
-                    ZoneId.of("Asia/Kolkata")
-            ).toString();
+		BigDecimal topupAmount = history.getTopupAmount() != null ? history.getTopupAmount() : zero;
 
-            // 5. Add new record
-            paymentHistoryMap.put(timestamp, amountJson);
+		BigDecimal totalAmount = history.getTotalAmount() != null ? history.getTotalAmount() : zero;
+		
+		BigDecimal additionalAmount = history.getAdditionalAmount() != null ? history.getAdditionalAmount() : zero;
 
-            // 6. Sort timestamp DESC (latest first)
-            LinkedHashMap<String, String> sortedHistory =
-                    new LinkedHashMap<>();
 
-            paymentHistoryMap.entrySet()
-                    .stream()
-                    .sorted(
-                            Map.Entry.<String, String>comparingByKey()
-                                    .reversed()
-                    )
-                    .forEach(entry ->
-                            sortedHistory.put(
-                                    entry.getKey(),
-                                    entry.getValue()
-                            )
-                    );
+		BigDecimal existingRegistrationAmount = seller.getRegistrationAmount() != null ? seller.getRegistrationAmount()
+				: zero;
 
-            // 7. Keep only latest 10 records
-            while (sortedHistory.size() > 10) {
+		BigDecimal existingMonthlyAmount = seller.getMonthlyPayableAmount() != null ? seller.getMonthlyPayableAmount()
+				: zero;
 
-                Iterator<String> iterator =
-                        sortedHistory.keySet().iterator();
+		BigDecimal existingTopupAmount = seller.getTopupAmount() != null ? seller.getTopupAmount() : zero;
+		
+		BigDecimal existingAdditionalAmount = seller.getAdditionalAmount() != null ? seller.getAdditionalAmount() : zero;
 
-                if (iterator.hasNext()) {
-                    iterator.next();
-                    iterator.remove();
-                }
-            }
 
-            // 8. Save updated JSON string
-            seller.setPaymentHistory(
-                    objectMapper.writeValueAsString(sortedHistory)
-            );
+		BigDecimal existingTotalPayableAmount = seller.getTotalPayableAmount() != null ? seller.getTotalPayableAmount()
+				: zero;
 
-        } catch (Exception e) {
+		switch (description.trim().toUpperCase()) {
 
-            throw new RuntimeException(
-                    "Failed to update seller payment history", e
-            );
-        }
-    }
-    
-    public String sendSellerBillMail(String paymentId) throws Exception {
+		case "NEW_SELLER_PAYMENT":
 
-        // 1. Validate payment ID
-        if (paymentId == null || paymentId.isBlank()) {
-            throw new IllegalArgumentException("Payment ID is required");
-        }
+			seller.setRegistrationAmount(existingRegistrationAmount.subtract(registrationAmount));
 
-        // 2. Find payment history
-        SellerPaymentHistory payment =
-        		sellerPaymentHistoryRepository.findById(paymentId)
-                        .orElseThrow(() ->
-                                new IllegalArgumentException(
-                                        "Payment ID not found"
-                                )
-                        );
+			seller.setMonthlyPayableAmount(existingMonthlyAmount.subtract(totalAmount.subtract(registrationAmount)));
 
-        // 3. Check admin approval
-        if (payment.getAdminConfirmation() == null ||
-                !payment.getAdminConfirmation()
-                        .equalsIgnoreCase("APPROVED")) {
+			seller.setTotalPayableAmount(existingTotalPayableAmount.subtract(totalAmount));
 
-            throw new IllegalArgumentException(
-                    "Payment is not approved"
-            );
-        }
+			break;
 
-        // 4. Get seller master details
-        SellerMaster seller =
-                sellerMasterRepository.findById(payment.getMobile())
-                        .orElseThrow(() ->
-                                new IllegalArgumentException(
-                                        "Seller not found"
-                                )
-                        );
+		case "MONTHLY_PAYMENT":
 
-        // 5. Decode Base64 secret key
-        String secretKey = new String(
-                Base64.getDecoder().decode(sellerBillSecretKey),
-                StandardCharsets.UTF_8
-        );
+			seller.setRegistrationAmount(zero);
 
-        // 6. Date formatter
-        DateTimeFormatter formatter =
-                DateTimeFormatter.ofPattern("dd-MM-yyyy");
+			seller.setMonthlyPayableAmount(existingMonthlyAmount.subtract(monthlyAmount));
 
-        String currentDate = LocalDate.now().format(formatter);
+			seller.setTotalPayableAmount(existingTotalPayableAmount.subtract(totalAmount));
 
-        String paymentDate = payment.getPaymentDate() != null
-                ? payment.getPaymentDate().toLocalDate().format(formatter)
-                : "";
+			break;
 
-        String planExpiryDate = seller.getPlanExpiryDate() != null
-                ? seller.getPlanExpiryDate().toLocalDate().format(formatter)
-                : "";
+		case "QUATERLY_PAYMENT":
+		case "YEARLY_PAYMENT":
 
-        // 7. Prepare payload
-        Map<String, Object> payload = new LinkedHashMap<>();
+			seller.setRegistrationAmount(zero);
+			seller.setMonthlyPayableAmount(zero);
+			seller.setTotalPayableAmount(zero);
 
-        payload.put("secret_key", secretKey);
-        payload.put("date", currentDate);
+			break;
 
-        // Seller master
-        payload.put("name", seller.getName());
-        payload.put("mobile", payment.getMobile());
-        payload.put("email", seller.getEmail());
+		case "TOPUP_PAYMENT":
+
+		    seller.setTopupAmount(
+		            existingTopupAmount.subtract(topupAmount));
+
+		    seller.setTotalPayableAmount(
+		            existingTotalPayableAmount.subtract(totalAmount));
+
+		    break;
+
+		case "ADDITIONAL_PAYMENT":
+
+		    seller.setAdditionalAmount(
+		            existingAdditionalAmount.subtract(additionalAmount));
+
+		    seller.setTotalPayableAmount(
+		            existingTotalPayableAmount.subtract(totalAmount));
+
+		    break;
+			
+		default:
+			throw new IllegalArgumentException("Invalid payment description: " + description);
+		}
+		
+		BigDecimal remainingTotal =
+		        zeroIfNull(seller.getRegistrationAmount())
+		        .add(zeroIfNull(seller.getMonthlyPayableAmount()))
+		        .add(zeroIfNull(seller.getTopupAmount()))
+		        .add(zeroIfNull(seller.getAdditionalAmount()));
+
+		seller.setTotalPayableAmount(remainingTotal);
+
+		sellerMasterRepository.save(seller);
+		sellerPaymentHistoryRepository.save(history);
+
+		return "Payment approved successfully";
+	}
+
+	private void updatePaymentHistory(SellerMaster seller) {
+
+		try {
+
+			LinkedHashMap<String, String> paymentHistoryMap = new LinkedHashMap<>();
+
+			// 1. Read existing payment history
+			if (seller.getPaymentHistory() != null && !seller.getPaymentHistory().isBlank()) {
+
+				Map<?, ?> existingHistory = objectMapper.readValue(seller.getPaymentHistory(), Map.class);
+
+				existingHistory
+						.forEach((key, value) -> paymentHistoryMap.put(String.valueOf(key), String.valueOf(value)));
+			}
+
+			// 2. Capture existing seller_master amounts BEFORE deduction
+			Map<String, Object> amountDetails = new LinkedHashMap<>();
+
+			amountDetails.put("registration_amount", seller.getRegistrationAmount());
+
+			amountDetails.put("monthly_payable_amount", seller.getMonthlyPayableAmount());
+
+			amountDetails.put("topup_amount", seller.getTopupAmount());
+			
+			amountDetails.put("additional_amount", seller.getAdditionalAmount());
+
+			amountDetails.put("total_payable_amount", seller.getTotalPayableAmount());
+
+			// 3. Convert amount details into JSON string
+			String amountJson = objectMapper.writeValueAsString(amountDetails);
+
+			// 4. Generate timestamp key
+			String timestamp = LocalDateTime.now(ZoneId.of("Asia/Kolkata")).toString();
+
+			// 5. Add new record
+			paymentHistoryMap.put(timestamp, amountJson);
+
+			// 6. Sort timestamp DESC (latest first)
+			LinkedHashMap<String, String> sortedHistory = new LinkedHashMap<>();
+
+			paymentHistoryMap.entrySet().stream().sorted(Map.Entry.<String, String>comparingByKey().reversed())
+					.forEach(entry -> sortedHistory.put(entry.getKey(), entry.getValue()));
+
+			// 7. Keep only latest 10 records
+			while (sortedHistory.size() > 10) {
+
+				Iterator<String> iterator = sortedHistory.keySet().iterator();
+
+				if (iterator.hasNext()) {
+					iterator.next();
+					iterator.remove();
+				}
+			}
+
+			// 8. Save updated JSON string
+			seller.setPaymentHistory(objectMapper.writeValueAsString(sortedHistory));
+
+		} catch (Exception e) {
+
+			throw new RuntimeException("Failed to update seller payment history", e);
+		}
+	}
+
+	public String sendSellerBillMail(String paymentId) throws Exception {
+
+		// 1. Validate payment ID
+		if (paymentId == null || paymentId.isBlank()) {
+			throw new IllegalArgumentException("Payment ID is required");
+		}
+
+		// 2. Find payment history
+		SellerPaymentHistory payment = sellerPaymentHistoryRepository.findById(paymentId)
+				.orElseThrow(() -> new IllegalArgumentException("Payment ID not found"));
+
+		// 3. Check admin approval
+		if (payment.getAdminConfirmation() == null || !payment.getAdminConfirmation().equalsIgnoreCase("APPROVED")) {
+
+			throw new IllegalArgumentException("Payment is not approved");
+		}
+
+		// 4. Get seller master details
+		SellerMaster seller = sellerMasterRepository.findById(payment.getMobile())
+				.orElseThrow(() -> new IllegalArgumentException("Seller not found"));
+
+		// 5. Decode Base64 secret key
+		String secretKey = new String(Base64.getDecoder().decode(sellerBillSecretKey), StandardCharsets.UTF_8);
+
+		// 6. Date formatter
+		DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd-MM-yyyy");
+
+		String currentDate = LocalDate.now().format(formatter);
+
+		String paymentDate = payment.getPaymentDate() != null ? payment.getPaymentDate().toLocalDate().format(formatter)
+				: "";
+
+		String planExpiryDate = seller.getPlanExpiryDate() != null
+				? seller.getPlanExpiryDate().toLocalDate().format(formatter)
+				: "";
+
+		// 7. Prepare payload
+		Map<String, Object> payload = new LinkedHashMap<>();
+
+		payload.put("secret_key", secretKey);
+		payload.put("date", currentDate);
+
+		// Seller master
+		payload.put("name", seller.getName());
+		payload.put("mobile", payment.getMobile());
+		payload.put("email", seller.getEmail());
 		payload.put("shop_name",
 				seller.getShopName() == null || seller.getShopName().isBlank() ? "-" : seller.getShopName());
-        payload.put("total_products", seller.getTotalProducts());
+		payload.put("total_products", seller.getTotalProducts());
 
-        // Payment history
-        payload.put("category", payment.getDescription());
-        payload.put("payment_id", payment.getPaymentId());
+		// Payment history
+		payload.put("category", payment.getDescription());
+		payload.put("payment_id", payment.getPaymentId());
 
-        payload.put("registration_amount",
-                zeroIfNull(payment.getRegistrationAmount()));
+		payload.put("registration_amount", zeroIfNull(payment.getRegistrationAmount()));
 
-        payload.put("monthly_payable_amount",
-                zeroIfNull(payment.getMonthlyAmount()));
+		payload.put("monthly_payable_amount", zeroIfNull(payment.getMonthlyAmount()));
 
-        payload.put("topup_amount",
-                zeroIfNull(payment.getTopupAmount()));
+		payload.put("topup_amount", zeroIfNull(payment.getTopupAmount()));
 
-        payload.put("additional_amount",
-                zeroIfNull(payment.getAdditionalAmount()));
+		payload.put("additional_amount", zeroIfNull(payment.getAdditionalAmount()));
 
-        payload.put("total_amount",
-                zeroIfNull(payment.getTotalAmount()));
+		payload.put("total_amount", zeroIfNull(payment.getTotalAmount()));
 
-        // Pending amount from seller master
-        payload.put("monthly_pending_amount",
-                zeroIfNull(payment.getMonthlyAmount()));
+		// Pending amount from seller master
+		payload.put("monthly_pending_amount", zeroIfNull(payment.getMonthlyAmount()));
 
-        payload.put("payment_date", paymentDate);
-        payload.put("plan_expiry_date", planExpiryDate);
+		payload.put("payment_date", paymentDate);
+		payload.put("plan_expiry_date", planExpiryDate);
 
-        // 8. Synchronous Google Apps Script POST
-        String response = restClient.post()
-                .uri(sellerBillGscriptUrl)
-                .header("Content-Type", "application/json")
-                .body(payload)
-                .retrieve()
-                .body(String.class);
+		String billUrl = googleScriptUrlCache.getUrl("seller.bill.generate.url");
 
-        if (response == null || response.isBlank()) {
-            throw new IllegalStateException(
-                    "Empty response from Google Apps Script"
-            );
-        }
+		// 8. Synchronous Google Apps Script POST
+		String response = restClient.post().uri(billUrl).header("Content-Type", "application/json").body(payload)
+				.retrieve().body(String.class);
 
-        // 9. Verify mail response
-        JsonNode responseJson = objectMapper.readTree(response);
+		if (response == null || response.isBlank()) {
+			throw new IllegalStateException("Empty response from Google Apps Script");
+		}
 
-        boolean mailSuccess =
-                responseJson.path("status").asBoolean(false)
-                && "Success".equalsIgnoreCase(
-                        responseJson.path("mailStatus").asText("")
-                );
+		// 9. Verify mail response
+		JsonNode responseJson = objectMapper.readTree(response);
 
-        // 10. Increment bill count only after successful mail
-        if (mailSuccess) {
-            sellerPaymentHistoryRepository.incrementBillSentCount(paymentId);
-        }
+		boolean mailSuccess = responseJson.path("status").asBoolean(false)
+				&& "Success".equalsIgnoreCase(responseJson.path("mailStatus").asText(""));
 
-        // 11. Return original Apps Script response
-        return response;
-    }
-    
-    @Override
-    @Transactional
-    public ApiResponse resetSellerPassword(String mobile) {
+		// 10. Increment bill count only after successful mail
+		if (mailSuccess) {
+			sellerPaymentHistoryRepository.incrementBillSentCount(paymentId);
+		}
 
-        // 1. Validate mobile
-        if (mobile == null || mobile.trim().isEmpty()) {
-            return new ApiResponse(
-                    false,
-                    "Mobile number is required",
-                    null
-            );
-        }
+		// 11. Return original Apps Script response
+		return response;
+	}
 
-        mobile = mobile.trim();
+	@Override
+	@Transactional
+	public ApiResponse<?> resetSellerPassword(String mobile) {
 
-        // 2. Find seller
-        SellerMaster seller = sellerMasterRepository.findById(mobile)
-                .orElse(null);
+		// 1. Validate mobile
+		if (mobile == null || mobile.trim().isEmpty()) {
+			return new ApiResponse<>(false, "Mobile number is required", null);
+		}
 
-        if (seller == null) {
-            return new ApiResponse(
-                    false,
-                    "Seller mobile number not found",
-                    null
-            );
-        }
+		mobile = mobile.trim();
 
-        // 3. Validate email
-        if (seller.getEmail() == null ||
-                seller.getEmail().trim().isEmpty()) {
+		// 2. Find seller
+		SellerMaster seller = sellerMasterRepository.findById(mobile).orElse(null);
 
-            return new ApiResponse(
-                    false,
-                    "Seller email not found",
-                    null
-            );
-        }
+		if (seller == null) {
+			return new ApiResponse<>(false, "Seller mobile number not found", null);
+		}
 
-        // 4. Generate new password
-        String temporaryPassword = generatePassword();
+		// 3. Validate email
+		if (seller.getEmail() == null || seller.getEmail().trim().isEmpty()) {
 
-        // 5. Update password hash
-        seller.setPasswordHash(
-                passwordEncoder.encode(temporaryPassword)
-        );
+			return new ApiResponse<>(false, "Seller email not found", null);
+		}
 
-        sellerMasterRepository.save(seller);
+		// 4. Generate new password
+		String temporaryPassword = generatePassword();
 
-        // 6. Publish existing login details email event
-        SellerOnboardEvent event = new SellerOnboardEvent(
-                seller.getName(),
-                seller.getMobile(),
-                seller.getEmail(),
-                temporaryPassword,
-                seller.getTotalProducts(),
-                seller.getRegistrationAmount(),
-                seller.getMonthlyPayableAmount(),
-                seller.getTotalPayableAmount(),
-                ecommerceUrl
-        );
+		// 5. Send password reset email BEFORE updating DB
+		try {
 
-        eventPublisher.publishEvent(event);
+			String url = googleScriptUrlCache.getUrl("seller.password.reset.url");
 
-        // 7. Return response
-        return new ApiResponse(
-                true,
-                "Seller password reset successfully. Login details sent to registered email",
-                null
-        );
-    }
+			String encodedPassword = Base64.getEncoder()
+					.encodeToString(temporaryPassword.getBytes(StandardCharsets.UTF_8));
 
-    private BigDecimal zeroIfNull(BigDecimal value) {
-        return value != null ? value : BigDecimal.ZERO;
-    }
+			Map<String, Object> payload = new LinkedHashMap<>();
+
+			payload.put("mobile", seller.getMobile());
+			payload.put("name", seller.getName());
+			payload.put("email", seller.getEmail());
+			payload.put("password", encodedPassword);
+			payload.put("by", "admin");
+
+			String response = restClient.post().uri(url).contentType(MediaType.APPLICATION_JSON).body(payload)
+					.retrieve().body(String.class);
+
+			JsonNode responseJson = objectMapper.readTree(response);
+
+			boolean mailSent = responseJson.path("status").asBoolean(false);
+
+			if (!mailSent) {
+
+				String error = responseJson.path("error").asText("Unknown email service error");
+
+				return new ApiResponse<>(false, "Password reset failed. Email could not be sent: " + error, null);
+			}
+
+		} catch (Exception e) {
+
+			return new ApiResponse<>(false, "Password reset failed. Email could not be sent.", null);
+		}
+
+		// 6. Update password ONLY after successful email response
+		seller.setPasswordHash(passwordEncoder.encode(temporaryPassword));
+
+		sellerMasterRepository.save(seller);
+
+		// 7. Return response
+		return new ApiResponse<>(true, "Seller password reset successfully. Email sent to registered email", null);
+	}
+	
+	@Override
+	@Transactional
+	public ApiResponse<?> updateSellerStatus(UpdateSellerStatusRequest request) {
+
+	    if (request.getMobile() == null || request.getMobile().isBlank()) {
+	        return new ApiResponse<>(false, "Mobile number is required", null);
+	    }
+
+	    SellerMaster seller = sellerMasterRepository
+	            .findById(request.getMobile())
+	            .orElse(null);
+
+	    if (seller == null) {
+	        return new ApiResponse<>(false, "Seller mobile number not found", null);
+	    }
+
+	    seller.setSellerStatus(request.getSellerStatus().getSellerStatus());
+
+	    sellerMasterRepository.save(seller);
+
+	    return new ApiResponse<>(true, "Seller status updated successfully", null);
+	}
+	
+	@Override
+	@Transactional
+	public ApiResponse<?> addAmount(AddAmountRequest request) {
+
+	    if (request.getMobile() == null || request.getMobile().isBlank()) {
+	        return new ApiResponse<>(false, "Mobile number is required", null);
+	    }
+
+	    if (request.getAmountType() == null) {
+	        return new ApiResponse<>(false, "Amount type is required", null);
+	    }
+
+	    if (request.getAmount() == null ||
+	            request.getAmount().compareTo(BigDecimal.ZERO) < 0) {
+
+	        return new ApiResponse<>(false, "Valid amount is required", null);
+	    }
+
+	    SellerMaster seller = sellerMasterRepository
+	            .findById(request.getMobile())
+	            .orElse(null);
+
+	    if (seller == null) {
+	        return new ApiResponse<>(false, "Seller mobile number not found", null);
+	    }
+
+	    BigDecimal amount = request.getAmount();
+
+	    // Update only the selected amount (overwrite existing value)
+	    switch (request.getAmountType()) {
+
+	        case REGISTRATION_AMOUNT:
+	            seller.setRegistrationAmount(amount);
+	            break;
+
+	        case MONTHLY_AMOUNT:
+	            seller.setMonthlyPayableAmount(amount);
+	            break;
+
+	        case TOPUP_AMOUNT:
+	            seller.setTopupAmount(amount);
+	            break;
+
+	        case ADDITIONAL_AMOUNT:
+	            seller.setAdditionalAmount(amount);
+	            break;
+
+	        default:
+	            return new ApiResponse<>(false, "Invalid amount type", null);
+	    }
+
+	    // Calculate total using all amount fields
+	    BigDecimal registrationAmount = seller.getRegistrationAmount() != null
+	            ? seller.getRegistrationAmount()
+	            : BigDecimal.ZERO;
+
+	    BigDecimal monthlyAmount = seller.getMonthlyPayableAmount() != null
+	            ? seller.getMonthlyPayableAmount()
+	            : BigDecimal.ZERO;
+
+	    BigDecimal topupAmount = seller.getTopupAmount() != null
+	            ? seller.getTopupAmount()
+	            : BigDecimal.ZERO;
+
+	    BigDecimal additionalAmount = seller.getAdditionalAmount() != null
+	            ? seller.getAdditionalAmount()
+	            : BigDecimal.ZERO;
+
+	    BigDecimal totalPayableAmount = registrationAmount
+	            .add(monthlyAmount)
+	            .add(topupAmount)
+	            .add(additionalAmount);
+
+	    seller.setTotalPayableAmount(totalPayableAmount);
+
+	    // Save updated seller
+	    SellerMaster savedSeller = sellerMasterRepository.save(seller);
+
+	    // Prepare response from saved database record
+	    SellerAmountResponse response = new SellerAmountResponse();
+
+	    response.setMobile(savedSeller.getMobile());
+
+	    response.setRegistrationAmount(
+	            savedSeller.getRegistrationAmount() != null
+	                    ? savedSeller.getRegistrationAmount()
+	                    : BigDecimal.ZERO);
+
+	    response.setMonthlyPayableAmount(
+	            savedSeller.getMonthlyPayableAmount() != null
+	                    ? savedSeller.getMonthlyPayableAmount()
+	                    : BigDecimal.ZERO);
+
+	    response.setTopupAmount(
+	            savedSeller.getTopupAmount() != null
+	                    ? savedSeller.getTopupAmount()
+	                    : BigDecimal.ZERO);
+
+	    response.setAdditionalAmount(
+	            savedSeller.getAdditionalAmount() != null
+	                    ? savedSeller.getAdditionalAmount()
+	                    : BigDecimal.ZERO);
+
+	    response.setTotalPayableAmount(
+	            savedSeller.getTotalPayableAmount() != null
+	                    ? savedSeller.getTotalPayableAmount()
+	                    : BigDecimal.ZERO);
+
+	    return new ApiResponse<>(
+	            true,
+	            "Seller amount updated successfully",
+	            response
+	    );
+	}
+	
+	@Override
+	@Transactional
+	public ApiResponse<?> rejectPayment(
+	        RejectPaymentRequest request) {
+
+	    // 1. Validate request
+	    if (request == null
+	            || request.getPaymentId() == null
+	            || request.getPaymentId().isBlank()) {
+
+	        return new ApiResponse<>(
+	                false,
+	                "Payment ID is required",
+	                null
+	        );
+	    }
+
+	    String paymentId = request.getPaymentId().trim();
+
+	    // 2. Find payment history
+	    SellerPaymentHistory payment =
+	            sellerPaymentHistoryRepository
+	                    .findByPaymentId(paymentId)
+	                    .orElse(null);
+
+	    if (payment == null) {
+	        return new ApiResponse<>(
+	                false,
+	                "Payment ID not found",
+	                null
+	        );
+	    }
+
+
+	    if ("REJECTED".equalsIgnoreCase(
+	            payment.getAdminConfirmation())) {
+
+	        return new ApiResponse<>(
+	                false,
+	                "Payment is already rejected",
+	                null
+	        );
+	    }
+
+	    // 4. Find seller
+	    SellerMaster seller = sellerMasterRepository
+	            .findById(payment.getMobile())
+	            .orElse(null);
+
+	    if (seller == null) {
+	        return new ApiResponse<>(
+	                false,
+	                "Seller mobile number not found",
+	                null
+	        );
+	    }
+
+	    // 5. Restore seller status based on payment type
+	    String sellerStatus;
+
+	    switch (payment.getDescription()
+	            .trim()
+	            .toUpperCase(java.util.Locale.ROOT)) {
+
+	        case "TOPUP_PAYMENT":
+	            sellerStatus = SellerLoginStatus
+	                    .TOPUP_AMOUNT_PENDING
+	                    .getSellerStatus();
+	            break;
+
+	        case "ADDITIONAL_PAYMENT":
+	            sellerStatus = SellerLoginStatus
+	                    .ADDITIONAL_AMOUNT_PENDING
+	                    .getSellerStatus();
+	            break;
+
+	        default:
+	            sellerStatus = SellerLoginStatus
+	                    .SELLER_PAYMENT_PENDING
+	                    .getSellerStatus();
+	            break;
+	    }
+
+	    // 6. Reject payment
+	    payment.setAdminConfirmation("REJECTED");
+
+	    sellerPaymentHistoryRepository.save(payment);
+
+	    // 7. Restore seller payment status
+	    seller.setSellerStatus(sellerStatus);
+
+	    sellerMasterRepository.save(seller);
+
+	    // 8. Prepare response
+	    Map<String, Object> data = new LinkedHashMap<>();
+
+	    data.put("paymentId", payment.getPaymentId());
+	    data.put("mobile", payment.getMobile());
+	    data.put("description", payment.getDescription());
+	    data.put("amount", payment.getTotalAmount());
+	    data.put("adminConfirmation",
+	            payment.getAdminConfirmation());
+	    data.put("sellerStatus", seller.getSellerStatus());
+
+	    return new ApiResponse<>(
+	            true,
+	            "Payment rejected successfully",
+	            data
+	    );
+	}
+	
+	
+
+	private BigDecimal zeroIfNull(BigDecimal value) {
+		return value != null ? value : BigDecimal.ZERO;
+	}
 }

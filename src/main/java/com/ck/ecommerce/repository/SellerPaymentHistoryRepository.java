@@ -21,6 +21,11 @@ public interface SellerPaymentHistoryRepository
     
     Optional<SellerPaymentHistory> findByPaymentId(String paymentId);
     
+    boolean existsByMobileAndAdminConfirmation(
+            String mobile,
+            String adminConfirmation
+    );
+    
     @Modifying
     @Transactional
     @Query("""

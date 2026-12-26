@@ -13,6 +13,8 @@ public class Amount {
     private BigDecimal monthly_amount;
 
     private BigDecimal topup_amount;
+    
+    private BigDecimal additional_amount;
 
     private BigDecimal total_amount;
 }

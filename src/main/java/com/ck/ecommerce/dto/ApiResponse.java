@@ -1,15 +1,15 @@
 package com.ck.ecommerce.dto;
 
-public class ApiResponse {
+public class ApiResponse<T> {
 
     private boolean status;
     private String message;
-    private String sellerStatus;
+    private T data;
 
-    public ApiResponse(boolean status, String message, String sellerStatus) {
+    public ApiResponse(boolean status, String message, T data) {
         this.status = status;
         this.message = message;
-        this.sellerStatus = sellerStatus;
+        this.data = data;
     }
 
     public boolean isStatus() {
@@ -20,7 +20,7 @@ public class ApiResponse {
         return message;
     }
 
-    public String getSellerStatus() {
-        return sellerStatus;
+    public T getData() {
+        return data;
     }
 }

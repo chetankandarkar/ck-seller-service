@@ -39,7 +39,13 @@ public enum SellerLoginStatus {
             "11", "ACCOUNT_LOCKED", "seller.login.account.locked"),
 
     INVALID(
-            "12", "INVALID", "seller.login.invalid");
+            "12", "INVALID", "seller.login.invalid"),
+	
+    ADDITIONAL_AMOUNT_PENDING(
+            "13", "ADDITIONAL_AMOUNT_PENDING", "seller.login.additional.pending"),
+
+    ADDITIONAL_AMOUNT_CONFIRMATION_PENDING(
+            "14", "ADDITIONAL_AMOUNT_CONFIRMATION_PENDING", "seller.login.addtional.confirmation.pending");
 
     private final String responseCode;
     private final String sellerStatus;

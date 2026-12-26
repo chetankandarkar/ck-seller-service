@@ -20,6 +20,7 @@ public class AdminPaymentDetailsResponse {
     private BigDecimal registrationAmount;
     private BigDecimal monthlyAmount;
     private BigDecimal topupAmount;
+    private BigDecimal additionalAmount;
     private BigDecimal totalAmount;
 
     private LocalDateTime paymentDate;

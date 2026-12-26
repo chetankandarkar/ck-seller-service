@@ -1,12 +1,6 @@
 
 package com.ck.ecommerce.service;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Async;
-import org.springframework.stereotype.Service;
-
-import tools.jackson.databind.ObjectMapper;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,12 +10,16 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
+
+import com.ck.ecommerce.config.GoogleScriptUrlCache;
+
+import tools.jackson.databind.ObjectMapper;
+
 @Service
 public class SellerImageUploadService {
-
-    @Value("${seller.images.upload.url}")
-    private String scriptUrl;
-
+	
     private final ObjectMapper objectMapper;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -29,8 +27,14 @@ public class SellerImageUploadService {
             .followRedirects(HttpClient.Redirect.ALWAYS)
             .build();
 
-    public SellerImageUploadService(ObjectMapper objectMapper) {
+    private final GoogleScriptUrlCache googleScriptUrlCache;
+
+    public SellerImageUploadService(
+            ObjectMapper objectMapper,
+            GoogleScriptUrlCache googleScriptUrlCache) {
+
         this.objectMapper = objectMapper;
+        this.googleScriptUrlCache = googleScriptUrlCache;
     }
 
     @Async("sellerImageExecutor")
@@ -64,9 +68,12 @@ public class SellerImageUploadService {
             );
 
             String json = objectMapper.writeValueAsString(payload);
+            
+            String imageUploadUrl = googleScriptUrlCache.getUrl("seller.images.upload.url");
+
 
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(scriptUrl))
+                    .uri(URI.create(imageUploadUrl))
                     .timeout(Duration.ofMinutes(5))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(json))

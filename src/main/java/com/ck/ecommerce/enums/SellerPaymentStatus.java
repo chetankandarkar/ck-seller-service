@@ -7,5 +7,6 @@ public enum SellerPaymentStatus {
     QUATERLY_PAYMENT,
     YEARLY_PAYMENT,
     TOPUP_PAYMENT,
+    ADDITIONAL_PAYMENT,
     OTHER
 }

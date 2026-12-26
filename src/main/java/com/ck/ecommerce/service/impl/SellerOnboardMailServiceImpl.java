@@ -1,19 +1,18 @@
 
 package com.ck.ecommerce.service.impl;
 
-import com.ck.ecommerce.event.SellerOnboardEvent;
-import com.ck.ecommerce.service.SellerOnboardMailService;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
+import com.ck.ecommerce.config.GoogleScriptUrlCache;
+import com.ck.ecommerce.event.SellerOnboardEvent;
+import com.ck.ecommerce.service.SellerOnboardMailService;
 
 @Service
 public class SellerOnboardMailServiceImpl implements SellerOnboardMailService {
@@ -23,11 +22,14 @@ public class SellerOnboardMailServiceImpl implements SellerOnboardMailService {
 
     private final RestClient restClient;
 
-    @Value("${seller.login.mail.url}")
-    private String googleScriptUrl;
+    private final GoogleScriptUrlCache googleScriptUrlCache;
 
-    public SellerOnboardMailServiceImpl() {
-        this.restClient = RestClient.create();
+    public SellerOnboardMailServiceImpl(
+            RestClient restClient,
+            GoogleScriptUrlCache googleScriptUrlCache) {
+
+        this.restClient = restClient;
+        this.googleScriptUrlCache = googleScriptUrlCache;
     }
 
     @Override
@@ -54,9 +56,12 @@ public class SellerOnboardMailServiceImpl implements SellerOnboardMailService {
                     event.totalPayableAmount(),
                     event.ecommerceUrl()
             );
+            
+            String loginUrl = googleScriptUrlCache.getUrl("seller.login.mail.url");
+
 
             String response = restClient.post()
-                    .uri(googleScriptUrl)
+                    .uri(loginUrl)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(request)
                     .retrieve()

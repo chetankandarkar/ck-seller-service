@@ -1,8 +1,20 @@
 package com.ck.ecommerce.controller;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
 import com.ck.ecommerce.dto.ApiResponse;
 import com.ck.ecommerce.dto.SellerEnquiryRequest;
 import com.ck.ecommerce.dto.SellerImageCallbackRequest;
+import com.ck.ecommerce.dto.SellerPasswordResetRequest;
 import com.ck.ecommerce.dto.SellerPaymentConfirmationRequest;
 import com.ck.ecommerce.dto.SellerPaymentConfirmationResponse;
 import com.ck.ecommerce.dto.SellerPaymentDetailsResponse;
@@ -10,11 +22,6 @@ import com.ck.ecommerce.dto.SellerPaymentSubmitRequest;
 import com.ck.ecommerce.dto.SellerPaymentSubmitResponse;
 import com.ck.ecommerce.dto.SellerRegistrationRequest;
 import com.ck.ecommerce.service.SellerService;
-
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
 
 @RestController
 public class SellerController {
@@ -25,13 +32,13 @@ public class SellerController {
 	}
 
 	@PostMapping("/seller-enquiry")
-	public ResponseEntity<ApiResponse> sellerEnquiry(@RequestBody SellerEnquiryRequest request) {
+	public ResponseEntity<ApiResponse<?>> sellerEnquiry(@RequestBody SellerEnquiryRequest request) {
 
-		ApiResponse response = sellerService.sellerEnquiry(request);
+		ApiResponse<?> response = sellerService.sellerEnquiry(request);
 
 		if (!response.isStatus()) {
 
-			HttpStatus httpStatus = response.getSellerStatus() == null ? HttpStatus.BAD_REQUEST : HttpStatus.CONFLICT;
+			HttpStatus httpStatus = response.getData() == null ? HttpStatus.BAD_REQUEST : HttpStatus.CONFLICT;
 
 			return ResponseEntity.status(httpStatus).body(response);
 		}
@@ -43,14 +50,14 @@ public class SellerController {
             value = "/seller-registration",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE
         )
-        public ApiResponse registerSeller(
+        public ApiResponse<?> registerSeller(
                 @ModelAttribute SellerRegistrationRequest request) {
 
             return sellerService.registerSeller(request);
     }
     
     @PostMapping("/seller-registration/images-callback")
-    public ApiResponse updateSellerImageUrls(
+    public ApiResponse<?> updateSellerImageUrls(
             @RequestBody SellerImageCallbackRequest request) {
 
         return sellerService.updateSellerImageUrls(request);
@@ -88,12 +95,21 @@ public class SellerController {
     }
     
     @GetMapping("/checkShopNameAvailability")
-    public ResponseEntity<ApiResponse> checkShopNameAvailability(
+    public ResponseEntity<ApiResponse<?>> checkShopNameAvailability(
             @RequestParam String shopName) {
 
-        ApiResponse response =
+    	ApiResponse<?> response =
                 sellerService.checkShopNameAvailability(shopName);
 
         return ResponseEntity.ok(response);
+    }
+    
+    @PostMapping("/seller-password-reset")
+    public ResponseEntity<ApiResponse<?>> resetSellerPassword(
+            @RequestBody SellerPasswordResetRequest request) {
+
+        return ResponseEntity.ok(
+                sellerService.resetSellerPassword(request)
+        );
     }
 }

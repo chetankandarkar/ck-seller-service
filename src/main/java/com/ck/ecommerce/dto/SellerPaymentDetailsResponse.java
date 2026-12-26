@@ -5,8 +5,6 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 
-import org.springframework.core.annotation.Order;
-
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 @Getter
@@ -19,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
     "registrationAmount",
     "monthlyPayableAmount",
     "topUpAmount",
+    "additionalAmount",
     "totalPayableAmount"
 })
 public class SellerPaymentDetailsResponse {
@@ -30,5 +29,6 @@ public class SellerPaymentDetailsResponse {
     private BigDecimal registrationAmount;
     private BigDecimal monthlyPayableAmount;
     private BigDecimal topUpAmount;
+    private BigDecimal additionalAmount;
     private BigDecimal totalPayableAmount;
 }

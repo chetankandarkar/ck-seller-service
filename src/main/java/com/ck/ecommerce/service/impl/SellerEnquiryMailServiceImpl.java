@@ -1,5 +1,6 @@
 package com.ck.ecommerce.service.impl;
 
+import com.ck.ecommerce.config.GoogleScriptUrlCache;
 import com.ck.ecommerce.event.SellerEnquiryEvent;
 import com.ck.ecommerce.service.SellerEnquiryMailService;
 
@@ -18,12 +19,15 @@ public class SellerEnquiryMailServiceImpl implements SellerEnquiryMailService {
             LoggerFactory.getLogger(SellerEnquiryMailServiceImpl.class);
 
     private final RestClient restClient;
+    
+    private final GoogleScriptUrlCache googleScriptUrlCache;
 
-    @Value("${seller.enquiry.mail.url}")
-    private String mailApiUrl;
+    public SellerEnquiryMailServiceImpl(
+            RestClient restClient,
+            GoogleScriptUrlCache googleScriptUrlCache) {
 
-    public SellerEnquiryMailServiceImpl() {
-        this.restClient = RestClient.create();
+        this.restClient = restClient;
+        this.googleScriptUrlCache = googleScriptUrlCache;
     }
 
     @Override
@@ -33,9 +37,11 @@ public class SellerEnquiryMailServiceImpl implements SellerEnquiryMailService {
 
             log.info("Sending seller enquiry mail request for mobile: {}",
                     event.mobile());
+            
+            String url = googleScriptUrlCache.getUrl("seller.enquiry.mail.url");
 
             String response = restClient.post()
-                    .uri(mailApiUrl)
+                    .uri(url)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(event)
                     .retrieve()
