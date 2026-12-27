@@ -72,11 +72,12 @@ public class AdminServiceImpl implements AdminService {
 	private static final SecureRandom RANDOM = new SecureRandom();
 
 	private final GoogleScriptUrlCache googleScriptUrlCache;
+	private final SellerStatusCacheService sellerStatusCacheService;
 
 	public AdminServiceImpl(SellerEnquiryRepository enquiryRepository, SellerMasterRepository sellerMasterRepository,
 			PasswordEncoder passwordEncoder, ApplicationEventPublisher eventPublisher,
 			SellerPaymentHistoryRepository sellerPaymentHistoryRepository, ObjectMapper objectMapper,
-			RestClient restClient, GoogleScriptUrlCache googleScriptUrlCache) {
+			RestClient restClient, GoogleScriptUrlCache googleScriptUrlCache, SellerStatusCacheService sellerStatusCacheService) {
 
 		this.enquiryRepository = enquiryRepository;
 		this.sellerMasterRepository = sellerMasterRepository;
@@ -86,6 +87,7 @@ public class AdminServiceImpl implements AdminService {
 		this.objectMapper = objectMapper;
 		this.restClient = restClient;
 		this.googleScriptUrlCache = googleScriptUrlCache;
+		this.sellerStatusCacheService = sellerStatusCacheService;
 	}
 
 	@Override
@@ -145,7 +147,7 @@ public class AdminServiceImpl implements AdminService {
 		seller.setMonthlyPayableAmount(monthlyAmount);
 		seller.setTotalPayableAmount(totalPayableAmount);
 		seller.setSellerStatus("NEW_SELLER");
-
+		sellerStatusCacheService.refreshSellerStatus(mobile);
 		// 10. Save seller in database
 		SellerMaster savedSeller = sellerMasterRepository.save(seller);
 
@@ -435,6 +437,7 @@ public class AdminServiceImpl implements AdminService {
 
 		sellerMasterRepository.save(seller);
 		sellerPaymentHistoryRepository.save(history);
+		sellerStatusCacheService.refreshSellerStatus(history.getMobile());
 
 		return new ApiResponse<>(true, "Payment Approved Successfully", null);
 	}
@@ -685,6 +688,7 @@ public class AdminServiceImpl implements AdminService {
 		seller.setSellerStatus(request.getSellerStatus().getSellerStatus());
 
 		sellerMasterRepository.save(seller);
+		sellerStatusCacheService.refreshSellerStatus(request.getMobile());
 
 		return new ApiResponse<>(true, "Seller status updated successfully", null);
 	}
@@ -835,8 +839,10 @@ public class AdminServiceImpl implements AdminService {
 
 		// 7. Restore seller payment status
 		seller.setSellerStatus(sellerStatus);
-
+		
 		sellerMasterRepository.save(seller);
+		sellerStatusCacheService.refreshSellerStatus(seller.getMobile());
+
 
 		SellerPaymentRejectionResponse data = new SellerPaymentRejectionResponse(payment.getPaymentId(),
 				payment.getMobile(), payment.getDescription(), payment.getTotalAmount(), payment.getAdminConfirmation(),

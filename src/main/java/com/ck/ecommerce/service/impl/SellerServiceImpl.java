@@ -69,6 +69,7 @@ public class SellerServiceImpl implements SellerService {
 	private final RestClient restClient;
 	private final ObjectMapper objectMapper;
 	private final GoogleScriptUrlCache googleScriptUrlCache;
+	private final SellerStatusCacheService sellerStatusCacheService;
 
 	@Value("${seller.payment.admin-upi-id}")
 	private String adminUpiId;
@@ -78,7 +79,7 @@ public class SellerServiceImpl implements SellerService {
 			SellerImageUploadService imageUploadService, SellerMasterRepository sellerMasterRepository,
 			SellerPaymentHistoryRepository sellerPaymentHistoryRepository,
 			SellerPaymentNotificationService sellerPaymentNotificationService, PasswordEncoder passwordEncoder,
-			RestClient restClient, ObjectMapper objectMapper, GoogleScriptUrlCache googleScriptUrlCache) {
+			RestClient restClient, ObjectMapper objectMapper, GoogleScriptUrlCache googleScriptUrlCache, SellerStatusCacheService sellerStatusCacheService) {
 
 		this.sellerEnquiryRepository = sellerEnquiryRepository;
 		this.sellerDetailsRepository = sellerDetailsRepository;
@@ -91,6 +92,7 @@ public class SellerServiceImpl implements SellerService {
 		this.restClient = restClient;
 		this.objectMapper = objectMapper;
 		this.googleScriptUrlCache = googleScriptUrlCache;
+		this.sellerStatusCacheService = sellerStatusCacheService;
 	}
 
 	// =========================================================
@@ -261,9 +263,10 @@ public class SellerServiceImpl implements SellerService {
 			// 9. Update seller_master using JPA
 			seller.setName(request.getFull_name().trim());
 			seller.setShopName(shopName);
-			seller.setSellerStatus("SELLER_PAYMENT_PENDING");
+			seller.setSellerStatus(SellerLoginStatus.SELLER_PAYMENT_PENDING.getSellerStatus());
 
 			sellerMasterRepository.save(seller);
+			sellerStatusCacheService.refreshSellerStatus(request.getMobile());
 
 			// 10. Trigger Google Apps Script image upload
 			imageUploadService.uploadImages(mobile, request.getFull_name().trim(), personalPhoto, aadharFront,
@@ -432,6 +435,7 @@ public class SellerServiceImpl implements SellerService {
 		seller.setSellerStatus(sellerStatus);
 
 		sellerMasterRepository.save(seller);
+		sellerStatusCacheService.refreshSellerStatus(request.getMobile());
 
 		// 9. Generate payment ID
 		String paymentId = "CK" + now.format(PAYMENT_DATE_FORMAT) + String.format("%02d", SECURE_RANDOM.nextInt(100));

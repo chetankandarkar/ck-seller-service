@@ -56,7 +56,8 @@ public class SecurityConfig {
                         "/seller/login",
                         "/auth/refresh-token",
                         "/auth/logout",
-                        "/heartbeat"
+                        "/heartbeat",
+                        "/cache/**"
                 ).permitAll()
 
                 .requestMatchers(
