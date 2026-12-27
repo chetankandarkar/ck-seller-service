@@ -1,8 +1,8 @@
 package com.ck.ecommerce.controller;
 
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,94 +22,69 @@ import com.ck.ecommerce.dto.SellerPaymentSubmitRequest;
 import com.ck.ecommerce.dto.SellerPaymentSubmitResponse;
 import com.ck.ecommerce.dto.SellerRegistrationRequest;
 import com.ck.ecommerce.service.SellerService;
+import com.ck.ecommerce.util.JwtValidationUtil;
 
 @RestController
 public class SellerController {
-	private final SellerService sellerService;
 
-	public SellerController(SellerService sellerService) {
+	private final SellerService sellerService;
+	private final JwtValidationUtil jwtValidationUtil;
+
+	public SellerController(SellerService sellerService, JwtValidationUtil jwtValidationUtil) {
 		this.sellerService = sellerService;
+		this.jwtValidationUtil = jwtValidationUtil;
 	}
 
 	@PostMapping("/seller-enquiry")
-	public ResponseEntity<ApiResponse<?>> sellerEnquiry(@RequestBody SellerEnquiryRequest request) {
+	public ApiResponse<String> sellerEnquiry(@RequestBody SellerEnquiryRequest request) {
 
-		ApiResponse<?> response = sellerService.sellerEnquiry(request);
+		ApiResponse<String> response = sellerService.sellerEnquiry(request);
 
-		if (!response.isStatus()) {
-
-			HttpStatus httpStatus = response.getData() == null ? HttpStatus.BAD_REQUEST : HttpStatus.CONFLICT;
-
-			return ResponseEntity.status(httpStatus).body(response);
-		}
-
-		return ResponseEntity.status(HttpStatus.CREATED).body(response);
+		return response;
 	}
-	
-    @PostMapping(
-            value = "/seller-registration",
-            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
-        )
-        public ApiResponse<?> registerSeller(
-                @ModelAttribute SellerRegistrationRequest request) {
 
-            return sellerService.registerSeller(request);
-    }
-    
-    @PostMapping("/seller-registration/images-callback")
-    public ApiResponse<?> updateSellerImageUrls(
-            @RequestBody SellerImageCallbackRequest request) {
+	@PostMapping(value = "/seller-registration", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	public ApiResponse<String> registerSeller(@ModelAttribute SellerRegistrationRequest request) {
 
-        return sellerService.updateSellerImageUrls(request);
-    }
-    
-    @GetMapping("/payment-details/{mobile}")
-    public ResponseEntity<SellerPaymentDetailsResponse> getSellerPaymentDetails(
-            @PathVariable String mobile) {
+		return sellerService.registerSeller(request);
+	}
 
-        SellerPaymentDetailsResponse response =
-                sellerService.getSellerPaymentDetails(mobile);
+	@PostMapping("/seller-registration/images-callback")
+	public ApiResponse<String> updateSellerImageUrls(@RequestBody SellerImageCallbackRequest request) {
 
-        return ResponseEntity.ok(response);
-    }
-    
-    @PostMapping("/payment-submit")
-    public ResponseEntity<SellerPaymentSubmitResponse> submitSellerPayment(
-            @RequestBody SellerPaymentSubmitRequest request) {
+		return sellerService.updateSellerImageUrls(request);
+	}
 
-        SellerPaymentSubmitResponse response =
-                sellerService.submitSellerPayment(request);
+	@GetMapping("/payment-details/{mobile}")
+	public ApiResponse<SellerPaymentDetailsResponse> getSellerPaymentDetails(@PathVariable String mobile, @AuthenticationPrincipal Jwt jwt) {
 
-        return ResponseEntity.ok(
-        		response);
-    }
-    
-    @PostMapping("/payment-confirmation")
-    public ResponseEntity<SellerPaymentConfirmationResponse> confirmSellerPayment(
-            @RequestBody SellerPaymentConfirmationRequest request) {
+		jwtValidationUtil.validateSellerMobile(jwt, mobile);
 
-        SellerPaymentConfirmationResponse response =
-                sellerService.confirmSellerPayment(request);
+		return sellerService.getSellerPaymentDetails(mobile);
+	}
 
-        return ResponseEntity.ok(response);
-    }
-    
-    @GetMapping("/checkShopNameAvailability")
-    public ResponseEntity<ApiResponse<?>> checkShopNameAvailability(
-            @RequestParam String shopName) {
+	@PostMapping("/payment-submit")
+	public ApiResponse<SellerPaymentSubmitResponse> submitSellerPayment(
+			@RequestBody SellerPaymentSubmitRequest request) {
 
-    	ApiResponse<?> response =
-                sellerService.checkShopNameAvailability(shopName);
+		return sellerService.submitSellerPayment(request);
+	}
 
-        return ResponseEntity.ok(response);
-    }
-    
-    @PostMapping("/seller-password-reset")
-    public ResponseEntity<ApiResponse<?>> resetSellerPassword(
-            @RequestBody SellerPasswordResetRequest request) {
+	@PostMapping("/payment-confirmation")
+	public ApiResponse<SellerPaymentConfirmationResponse> confirmSellerPayment(@RequestBody SellerPaymentConfirmationRequest request) {
 
-        return ResponseEntity.ok(
-                sellerService.resetSellerPassword(request)
-        );
-    }
+		return sellerService.confirmSellerPayment(request);
+	}
+
+	@GetMapping("/check-shopname-availability")
+	public ApiResponse<String> checkShopNameAvailability(@RequestParam String shopName) {
+
+		return sellerService.checkShopNameAvailability(shopName);
+	}
+
+	@PostMapping("/seller-password-reset")
+	public ApiResponse<String> resetSellerPassword(@RequestBody SellerPasswordResetRequest request) {
+
+		return sellerService.resetSellerPassword(request);
+	}
 }

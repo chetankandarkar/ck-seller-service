@@ -29,6 +29,7 @@ import com.ck.ecommerce.dto.ApiResponse;
 import com.ck.ecommerce.dto.RejectPaymentRequest;
 import com.ck.ecommerce.dto.SellerAmountResponse;
 import com.ck.ecommerce.dto.SellerOnboardRequest;
+import com.ck.ecommerce.dto.SellerPaymentRejectionResponse;
 import com.ck.ecommerce.dto.UpdateSellerStatusRequest;
 import com.ck.ecommerce.entity.SellerEnquiry;
 import com.ck.ecommerce.entity.SellerMaster;
@@ -89,7 +90,7 @@ public class AdminServiceImpl implements AdminService {
 
 	@Override
 	@Transactional
-	public ApiResponse<?>sellerOnboard(SellerOnboardRequest request) {
+	public ApiResponse<String> sellerOnboard(SellerOnboardRequest request) {
 
 		// 1. Validate mobile number
 		if (request.mobile() == null || request.mobile().isBlank()) {
@@ -183,7 +184,7 @@ public class AdminServiceImpl implements AdminService {
 
 	@Override
 	@Transactional(readOnly = true)
-	public AdminPaymentDetailsResponse getPaymentDetails(AdminPaymentRequest request) {
+	public ApiResponse<AdminPaymentDetailsResponse> getPaymentDetails(AdminPaymentRequest request) {
 
 		// 1. Validate payment ID
 		if (request == null || request.getPaymentId() == null || request.getPaymentId().trim().isEmpty()) {
@@ -194,7 +195,7 @@ public class AdminServiceImpl implements AdminService {
 		String paymentId = request.getPaymentId().trim();
 
 		// 2. Check payment ID
-		SellerPaymentHistory history = sellerPaymentHistoryRepository.findByPaymentId(paymentId)
+		SellerPaymentHistory history = sellerPaymentHistoryRepository.findById(paymentId)
 				.orElseThrow(() -> new IllegalArgumentException("Payment ID not found"));
 
 		// 3. Get seller details
@@ -227,12 +228,12 @@ public class AdminServiceImpl implements AdminService {
 		response.setPlanExpiryDate(seller.getPlanExpiryDate());
 		response.setSellerStatus(seller.getSellerStatus());
 
-		return response;
+		return new ApiResponse<>(true, "Payment details fetched successfully", response);
 	}
 
 	@Override
 	@Transactional
-	public String approvePayment(AdminPaymentRequest request) {
+	public ApiResponse<String> approvePayment(AdminPaymentRequest request) {
 
 		// 1. Validate payment ID
 		if (request == null || request.getPaymentId() == null || request.getPaymentId().trim().isEmpty()) {
@@ -243,7 +244,7 @@ public class AdminServiceImpl implements AdminService {
 		String paymentId = request.getPaymentId().trim();
 
 		// 2. Find payment history
-		SellerPaymentHistory history = sellerPaymentHistoryRepository.findByPaymentId(paymentId)
+		SellerPaymentHistory history = sellerPaymentHistoryRepository.findById(paymentId)
 				.orElseThrow(() -> new IllegalArgumentException("Payment ID not found"));
 
 		// 3. Check payment confirmation status
@@ -333,9 +334,9 @@ public class AdminServiceImpl implements AdminService {
 
 		// 7. Update seller master
 		if (!"TOPUP_PAYMENT".equalsIgnoreCase(description.trim())
-		        && !"ADDITIONAL_PAYMENT".equalsIgnoreCase(description.trim())) {
+				&& !"ADDITIONAL_PAYMENT".equalsIgnoreCase(description.trim())) {
 
-		    seller.setPlanExpiryDate(newExpiry);
+			seller.setPlanExpiryDate(newExpiry);
 		}
 
 		seller.setLastPaymentDate(paymentDate);
@@ -358,9 +359,8 @@ public class AdminServiceImpl implements AdminService {
 		BigDecimal topupAmount = history.getTopupAmount() != null ? history.getTopupAmount() : zero;
 
 		BigDecimal totalAmount = history.getTotalAmount() != null ? history.getTotalAmount() : zero;
-		
-		BigDecimal additionalAmount = history.getAdditionalAmount() != null ? history.getAdditionalAmount() : zero;
 
+		BigDecimal additionalAmount = history.getAdditionalAmount() != null ? history.getAdditionalAmount() : zero;
 
 		BigDecimal existingRegistrationAmount = seller.getRegistrationAmount() != null ? seller.getRegistrationAmount()
 				: zero;
@@ -369,9 +369,9 @@ public class AdminServiceImpl implements AdminService {
 				: zero;
 
 		BigDecimal existingTopupAmount = seller.getTopupAmount() != null ? seller.getTopupAmount() : zero;
-		
-		BigDecimal existingAdditionalAmount = seller.getAdditionalAmount() != null ? seller.getAdditionalAmount() : zero;
 
+		BigDecimal existingAdditionalAmount = seller.getAdditionalAmount() != null ? seller.getAdditionalAmount()
+				: zero;
 
 		BigDecimal existingTotalPayableAmount = seller.getTotalPayableAmount() != null ? seller.getTotalPayableAmount()
 				: zero;
@@ -409,40 +409,34 @@ public class AdminServiceImpl implements AdminService {
 
 		case "TOPUP_PAYMENT":
 
-		    seller.setTopupAmount(
-		            existingTopupAmount.subtract(topupAmount));
+			seller.setTopupAmount(existingTopupAmount.subtract(topupAmount));
 
-		    seller.setTotalPayableAmount(
-		            existingTotalPayableAmount.subtract(totalAmount));
+			seller.setTotalPayableAmount(existingTotalPayableAmount.subtract(totalAmount));
 
-		    break;
+			break;
 
 		case "ADDITIONAL_PAYMENT":
 
-		    seller.setAdditionalAmount(
-		            existingAdditionalAmount.subtract(additionalAmount));
+			seller.setAdditionalAmount(existingAdditionalAmount.subtract(additionalAmount));
 
-		    seller.setTotalPayableAmount(
-		            existingTotalPayableAmount.subtract(totalAmount));
+			seller.setTotalPayableAmount(existingTotalPayableAmount.subtract(totalAmount));
 
-		    break;
-			
+			break;
+
 		default:
 			throw new IllegalArgumentException("Invalid payment description: " + description);
 		}
-		
-		BigDecimal remainingTotal =
-		        zeroIfNull(seller.getRegistrationAmount())
-		        .add(zeroIfNull(seller.getMonthlyPayableAmount()))
-		        .add(zeroIfNull(seller.getTopupAmount()))
-		        .add(zeroIfNull(seller.getAdditionalAmount()));
+
+		BigDecimal remainingTotal = zeroIfNull(seller.getRegistrationAmount())
+				.add(zeroIfNull(seller.getMonthlyPayableAmount())).add(zeroIfNull(seller.getTopupAmount()))
+				.add(zeroIfNull(seller.getAdditionalAmount()));
 
 		seller.setTotalPayableAmount(remainingTotal);
 
 		sellerMasterRepository.save(seller);
 		sellerPaymentHistoryRepository.save(history);
 
-		return "Payment approved successfully";
+		return new ApiResponse<>(true, "Payment Approved Successfully", null);
 	}
 
 	private void updatePaymentHistory(SellerMaster seller) {
@@ -468,7 +462,7 @@ public class AdminServiceImpl implements AdminService {
 			amountDetails.put("monthly_payable_amount", seller.getMonthlyPayableAmount());
 
 			amountDetails.put("topup_amount", seller.getTopupAmount());
-			
+
 			amountDetails.put("additional_amount", seller.getAdditionalAmount());
 
 			amountDetails.put("total_payable_amount", seller.getTotalPayableAmount());
@@ -508,7 +502,7 @@ public class AdminServiceImpl implements AdminService {
 		}
 	}
 
-	public String sendSellerBillMail(String paymentId) throws Exception {
+	public ApiResponse<String> sendSellerBillMail(String paymentId) throws Exception {
 
 		// 1. Validate payment ID
 		if (paymentId == null || paymentId.isBlank()) {
@@ -594,18 +588,18 @@ public class AdminServiceImpl implements AdminService {
 		boolean mailSuccess = responseJson.path("status").asBoolean(false)
 				&& "Success".equalsIgnoreCase(responseJson.path("mailStatus").asText(""));
 
-		// 10. Increment bill count only after successful mail
-		if (mailSuccess) {
-			sellerPaymentHistoryRepository.incrementBillSentCount(paymentId);
+		if (!mailSuccess) {
+			return new ApiResponse<>(false, "Bill generation or email sending failed", response);
 		}
 
-		// 11. Return original Apps Script response
-		return response;
+		sellerPaymentHistoryRepository.incrementBillSentCount(paymentId);
+
+		return new ApiResponse<>(true, "Seller bill generated and email sent successfully", response);
 	}
 
 	@Override
 	@Transactional
-	public ApiResponse<?> resetSellerPassword(String mobile) {
+	public ApiResponse<String> resetSellerPassword(String mobile) {
 
 		// 1. Validate mobile
 		if (mobile == null || mobile.trim().isEmpty()) {
@@ -673,257 +667,183 @@ public class AdminServiceImpl implements AdminService {
 		// 7. Return response
 		return new ApiResponse<>(true, "Seller password reset successfully. Email sent to registered email", null);
 	}
-	
+
 	@Override
 	@Transactional
-	public ApiResponse<?> updateSellerStatus(UpdateSellerStatusRequest request) {
+	public ApiResponse<String> updateSellerStatus(UpdateSellerStatusRequest request) {
 
-	    if (request.getMobile() == null || request.getMobile().isBlank()) {
-	        return new ApiResponse<>(false, "Mobile number is required", null);
-	    }
+		if (request.getMobile() == null || request.getMobile().isBlank()) {
+			return new ApiResponse<>(false, "Mobile number is required", null);
+		}
 
-	    SellerMaster seller = sellerMasterRepository
-	            .findById(request.getMobile())
-	            .orElse(null);
+		SellerMaster seller = sellerMasterRepository.findById(request.getMobile()).orElse(null);
 
-	    if (seller == null) {
-	        return new ApiResponse<>(false, "Seller mobile number not found", null);
-	    }
+		if (seller == null) {
+			return new ApiResponse<>(false, "Seller mobile number not found", null);
+		}
 
-	    seller.setSellerStatus(request.getSellerStatus().getSellerStatus());
+		seller.setSellerStatus(request.getSellerStatus().getSellerStatus());
 
-	    sellerMasterRepository.save(seller);
+		sellerMasterRepository.save(seller);
 
-	    return new ApiResponse<>(true, "Seller status updated successfully", null);
+		return new ApiResponse<>(true, "Seller status updated successfully", null);
 	}
-	
+
 	@Override
 	@Transactional
-	public ApiResponse<?> addAmount(AddAmountRequest request) {
+	public ApiResponse<SellerAmountResponse> addAmount(AddAmountRequest request) {
 
-	    if (request.getMobile() == null || request.getMobile().isBlank()) {
-	        return new ApiResponse<>(false, "Mobile number is required", null);
-	    }
+		if (request.getMobile() == null || request.getMobile().isBlank()) {
+			return new ApiResponse<>(false, "Mobile number is required", null);
+		}
 
-	    if (request.getAmountType() == null) {
-	        return new ApiResponse<>(false, "Amount type is required", null);
-	    }
+		if (request.getAmountType() == null) {
+			return new ApiResponse<>(false, "Amount type is required", null);
+		}
 
-	    if (request.getAmount() == null ||
-	            request.getAmount().compareTo(BigDecimal.ZERO) < 0) {
+		if (request.getAmount() == null || request.getAmount().compareTo(BigDecimal.ZERO) < 0) {
 
-	        return new ApiResponse<>(false, "Valid amount is required", null);
-	    }
+			return new ApiResponse<>(false, "Valid amount is required", null);
+		}
 
-	    SellerMaster seller = sellerMasterRepository
-	            .findById(request.getMobile())
-	            .orElse(null);
+		SellerMaster seller = sellerMasterRepository.findById(request.getMobile()).orElse(null);
 
-	    if (seller == null) {
-	        return new ApiResponse<>(false, "Seller mobile number not found", null);
-	    }
+		if (seller == null) {
+			return new ApiResponse<>(false, "Seller mobile number not found", null);
+		}
 
-	    BigDecimal amount = request.getAmount();
+		BigDecimal amount = request.getAmount();
 
-	    // Update only the selected amount (overwrite existing value)
-	    switch (request.getAmountType()) {
+		// Update only the selected amount (overwrite existing value)
+		switch (request.getAmountType()) {
 
-	        case REGISTRATION_AMOUNT:
-	            seller.setRegistrationAmount(amount);
-	            break;
+		case REGISTRATION_AMOUNT:
+			seller.setRegistrationAmount(amount);
+			break;
 
-	        case MONTHLY_AMOUNT:
-	            seller.setMonthlyPayableAmount(amount);
-	            break;
+		case MONTHLY_AMOUNT:
+			seller.setMonthlyPayableAmount(amount);
+			break;
 
-	        case TOPUP_AMOUNT:
-	            seller.setTopupAmount(amount);
-	            break;
+		case TOPUP_AMOUNT:
+			seller.setTopupAmount(amount);
+			break;
 
-	        case ADDITIONAL_AMOUNT:
-	            seller.setAdditionalAmount(amount);
-	            break;
+		case ADDITIONAL_AMOUNT:
+			seller.setAdditionalAmount(amount);
+			break;
 
-	        default:
-	            return new ApiResponse<>(false, "Invalid amount type", null);
-	    }
+		default:
+			return new ApiResponse<>(false, "Invalid amount type", null);
+		}
 
-	    // Calculate total using all amount fields
-	    BigDecimal registrationAmount = seller.getRegistrationAmount() != null
-	            ? seller.getRegistrationAmount()
-	            : BigDecimal.ZERO;
+		// Calculate total using all amount fields
+		BigDecimal registrationAmount = seller.getRegistrationAmount() != null ? seller.getRegistrationAmount()
+				: BigDecimal.ZERO;
 
-	    BigDecimal monthlyAmount = seller.getMonthlyPayableAmount() != null
-	            ? seller.getMonthlyPayableAmount()
-	            : BigDecimal.ZERO;
+		BigDecimal monthlyAmount = seller.getMonthlyPayableAmount() != null ? seller.getMonthlyPayableAmount()
+				: BigDecimal.ZERO;
 
-	    BigDecimal topupAmount = seller.getTopupAmount() != null
-	            ? seller.getTopupAmount()
-	            : BigDecimal.ZERO;
+		BigDecimal topupAmount = seller.getTopupAmount() != null ? seller.getTopupAmount() : BigDecimal.ZERO;
 
-	    BigDecimal additionalAmount = seller.getAdditionalAmount() != null
-	            ? seller.getAdditionalAmount()
-	            : BigDecimal.ZERO;
+		BigDecimal additionalAmount = seller.getAdditionalAmount() != null ? seller.getAdditionalAmount()
+				: BigDecimal.ZERO;
 
-	    BigDecimal totalPayableAmount = registrationAmount
-	            .add(monthlyAmount)
-	            .add(topupAmount)
-	            .add(additionalAmount);
+		BigDecimal totalPayableAmount = registrationAmount.add(monthlyAmount).add(topupAmount).add(additionalAmount);
 
-	    seller.setTotalPayableAmount(totalPayableAmount);
+		seller.setTotalPayableAmount(totalPayableAmount);
 
-	    // Save updated seller
-	    SellerMaster savedSeller = sellerMasterRepository.save(seller);
+		// Save updated seller
+		SellerMaster savedSeller = sellerMasterRepository.save(seller);
 
-	    // Prepare response from saved database record
-	    SellerAmountResponse response = new SellerAmountResponse();
+		// Prepare response from saved database record
+		SellerAmountResponse response = new SellerAmountResponse();
 
-	    response.setMobile(savedSeller.getMobile());
+		response.setMobile(savedSeller.getMobile());
 
-	    response.setRegistrationAmount(
-	            savedSeller.getRegistrationAmount() != null
-	                    ? savedSeller.getRegistrationAmount()
-	                    : BigDecimal.ZERO);
+		response.setRegistrationAmount(
+				savedSeller.getRegistrationAmount() != null ? savedSeller.getRegistrationAmount() : BigDecimal.ZERO);
 
-	    response.setMonthlyPayableAmount(
-	            savedSeller.getMonthlyPayableAmount() != null
-	                    ? savedSeller.getMonthlyPayableAmount()
-	                    : BigDecimal.ZERO);
+		response.setMonthlyPayableAmount(
+				savedSeller.getMonthlyPayableAmount() != null ? savedSeller.getMonthlyPayableAmount()
+						: BigDecimal.ZERO);
 
-	    response.setTopupAmount(
-	            savedSeller.getTopupAmount() != null
-	                    ? savedSeller.getTopupAmount()
-	                    : BigDecimal.ZERO);
+		response.setTopupAmount(savedSeller.getTopupAmount() != null ? savedSeller.getTopupAmount() : BigDecimal.ZERO);
 
-	    response.setAdditionalAmount(
-	            savedSeller.getAdditionalAmount() != null
-	                    ? savedSeller.getAdditionalAmount()
-	                    : BigDecimal.ZERO);
+		response.setAdditionalAmount(
+				savedSeller.getAdditionalAmount() != null ? savedSeller.getAdditionalAmount() : BigDecimal.ZERO);
 
-	    response.setTotalPayableAmount(
-	            savedSeller.getTotalPayableAmount() != null
-	                    ? savedSeller.getTotalPayableAmount()
-	                    : BigDecimal.ZERO);
+		response.setTotalPayableAmount(
+				savedSeller.getTotalPayableAmount() != null ? savedSeller.getTotalPayableAmount() : BigDecimal.ZERO);
 
-	    return new ApiResponse<>(
-	            true,
-	            "Seller amount updated successfully",
-	            response
-	    );
+		return new ApiResponse<>(true, "Seller amount updated successfully", response);
 	}
-	
+
 	@Override
 	@Transactional
-	public ApiResponse<?> rejectPayment(
-	        RejectPaymentRequest request) {
+	public ApiResponse<SellerPaymentRejectionResponse> rejectPayment(RejectPaymentRequest request) {
 
-	    // 1. Validate request
-	    if (request == null
-	            || request.getPaymentId() == null
-	            || request.getPaymentId().isBlank()) {
+		// 1. Validate request
+		if (request == null || request.getPaymentId() == null || request.getPaymentId().isBlank()) {
 
-	        return new ApiResponse<>(
-	                false,
-	                "Payment ID is required",
-	                null
-	        );
-	    }
+			return new ApiResponse<>(false, "Payment ID is required", null);
+		}
 
-	    String paymentId = request.getPaymentId().trim();
+		String paymentId = request.getPaymentId().trim();
 
-	    // 2. Find payment history
-	    SellerPaymentHistory payment =
-	            sellerPaymentHistoryRepository
-	                    .findByPaymentId(paymentId)
-	                    .orElse(null);
+		// 2. Find payment history
+		SellerPaymentHistory payment = sellerPaymentHistoryRepository.findById(paymentId).orElse(null);
 
-	    if (payment == null) {
-	        return new ApiResponse<>(
-	                false,
-	                "Payment ID not found",
-	                null
-	        );
-	    }
+		if (payment == null) {
+			return new ApiResponse<>(false, "Payment ID not found", null);
+		}
 
+		if ("REJECTED".equalsIgnoreCase(payment.getAdminConfirmation())) {
 
-	    if ("REJECTED".equalsIgnoreCase(
-	            payment.getAdminConfirmation())) {
+			return new ApiResponse<>(false, "Payment is already rejected", null);
+		}
 
-	        return new ApiResponse<>(
-	                false,
-	                "Payment is already rejected",
-	                null
-	        );
-	    }
+		// 4. Find seller
+		SellerMaster seller = sellerMasterRepository.findById(payment.getMobile()).orElse(null);
 
-	    // 4. Find seller
-	    SellerMaster seller = sellerMasterRepository
-	            .findById(payment.getMobile())
-	            .orElse(null);
+		if (seller == null) {
+			return new ApiResponse<>(false, "Seller mobile number not found", null);
+		}
 
-	    if (seller == null) {
-	        return new ApiResponse<>(
-	                false,
-	                "Seller mobile number not found",
-	                null
-	        );
-	    }
+		// 5. Restore seller status based on payment type
+		String sellerStatus;
 
-	    // 5. Restore seller status based on payment type
-	    String sellerStatus;
+		switch (payment.getDescription().trim().toUpperCase(java.util.Locale.ROOT)) {
 
-	    switch (payment.getDescription()
-	            .trim()
-	            .toUpperCase(java.util.Locale.ROOT)) {
+		case "TOPUP_PAYMENT":
+			sellerStatus = SellerLoginStatus.TOPUP_AMOUNT_PENDING.getSellerStatus();
+			break;
 
-	        case "TOPUP_PAYMENT":
-	            sellerStatus = SellerLoginStatus
-	                    .TOPUP_AMOUNT_PENDING
-	                    .getSellerStatus();
-	            break;
+		case "ADDITIONAL_PAYMENT":
+			sellerStatus = SellerLoginStatus.ADDITIONAL_AMOUNT_PENDING.getSellerStatus();
+			break;
 
-	        case "ADDITIONAL_PAYMENT":
-	            sellerStatus = SellerLoginStatus
-	                    .ADDITIONAL_AMOUNT_PENDING
-	                    .getSellerStatus();
-	            break;
+		default:
+			sellerStatus = SellerLoginStatus.SELLER_PAYMENT_PENDING.getSellerStatus();
+			break;
+		}
 
-	        default:
-	            sellerStatus = SellerLoginStatus
-	                    .SELLER_PAYMENT_PENDING
-	                    .getSellerStatus();
-	            break;
-	    }
+		// 6. Reject payment
+		payment.setAdminConfirmation("REJECTED");
 
-	    // 6. Reject payment
-	    payment.setAdminConfirmation("REJECTED");
+		sellerPaymentHistoryRepository.save(payment);
 
-	    sellerPaymentHistoryRepository.save(payment);
+		// 7. Restore seller payment status
+		seller.setSellerStatus(sellerStatus);
 
-	    // 7. Restore seller payment status
-	    seller.setSellerStatus(sellerStatus);
+		sellerMasterRepository.save(seller);
 
-	    sellerMasterRepository.save(seller);
+		SellerPaymentRejectionResponse data = new SellerPaymentRejectionResponse(payment.getPaymentId(),
+				payment.getMobile(), payment.getDescription(), payment.getTotalAmount(), payment.getAdminConfirmation(),
+				seller.getSellerStatus());
 
-	    // 8. Prepare response
-	    Map<String, Object> data = new LinkedHashMap<>();
-
-	    data.put("paymentId", payment.getPaymentId());
-	    data.put("mobile", payment.getMobile());
-	    data.put("description", payment.getDescription());
-	    data.put("amount", payment.getTotalAmount());
-	    data.put("adminConfirmation",
-	            payment.getAdminConfirmation());
-	    data.put("sellerStatus", seller.getSellerStatus());
-
-	    return new ApiResponse<>(
-	            true,
-	            "Payment rejected successfully",
-	            data
-	    );
+		return new ApiResponse<>(true, "Payment rejected successfully", data);
 	}
-	
-	
 
 	private BigDecimal zeroIfNull(BigDecimal value) {
 		return value != null ? value : BigDecimal.ZERO;

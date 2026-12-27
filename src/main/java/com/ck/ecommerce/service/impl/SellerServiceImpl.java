@@ -38,6 +38,7 @@ import com.ck.ecommerce.entity.SellerPaymentHistory;
 import com.ck.ecommerce.enums.SellerLoginStatus;
 import com.ck.ecommerce.enums.SellerPaymentStatus;
 import com.ck.ecommerce.event.SellerEnquiryEvent;
+import com.ck.ecommerce.exception.ResourceNotFoundException;
 import com.ck.ecommerce.repository.SellerDetailsRepository;
 import com.ck.ecommerce.repository.SellerEnquiryRepository;
 import com.ck.ecommerce.repository.SellerMasterRepository;
@@ -98,7 +99,7 @@ public class SellerServiceImpl implements SellerService {
 
 	@Override
 	@Transactional
-	public ApiResponse<?> sellerEnquiry(SellerEnquiryRequest request) {
+	public ApiResponse<String> sellerEnquiry(SellerEnquiryRequest request) {
 
 		if (request == null || isBlank(request.getMobile())) {
 			return new ApiResponse<>(false, "Mobile number is required", null);
@@ -167,7 +168,7 @@ public class SellerServiceImpl implements SellerService {
 
 	@Override
 	@Transactional
-	public ApiResponse<?> registerSeller(SellerRegistrationRequest request) {
+	public ApiResponse<String> registerSeller(SellerRegistrationRequest request) {
 
 		// 1. Validate mobile
 		if (request == null || isBlank(request.getMobile())) {
@@ -282,7 +283,7 @@ public class SellerServiceImpl implements SellerService {
 
 	@Override
 	@Transactional
-	public ApiResponse<?> updateSellerImageUrls(com.ck.ecommerce.dto.SellerImageCallbackRequest request) {
+	public ApiResponse<String> updateSellerImageUrls(com.ck.ecommerce.dto.SellerImageCallbackRequest request) {
 
 		if (request == null || isBlank(request.getMobile())) {
 			return new ApiResponse<>(false, "Mobile is required", null);
@@ -317,14 +318,14 @@ public class SellerServiceImpl implements SellerService {
 
 	@Override
 	@Transactional(readOnly = true)
-	public SellerPaymentDetailsResponse getSellerPaymentDetails(String mobile) {
+	public ApiResponse<SellerPaymentDetailsResponse> getSellerPaymentDetails(String mobile) {
 
 		if (isBlank(mobile)) {
 			throw new IllegalArgumentException("Mobile number is required");
 		}
 
 		SellerMaster seller = sellerMasterRepository.findById(mobile.trim())
-				.orElseThrow(() -> new IllegalArgumentException("Seller mobile number not found"));
+				.orElseThrow(() -> new ResourceNotFoundException("Seller mobile number not found"));
 
 		SellerPaymentDetailsResponse response = new SellerPaymentDetailsResponse();
 
@@ -338,7 +339,7 @@ public class SellerServiceImpl implements SellerService {
 		response.setAdditionalAmount(seller.getAdditionalAmount());
 		response.setTotalPayableAmount(seller.getTotalPayableAmount());
 
-		return response;
+		return new ApiResponse<>(true, "Seller 	Payment Details", response);
 	}
 
 	// =========================================================
@@ -347,7 +348,7 @@ public class SellerServiceImpl implements SellerService {
 
 	@Override
 	@Transactional
-	public SellerPaymentSubmitResponse submitSellerPayment(SellerPaymentSubmitRequest request) {
+	public ApiResponse<SellerPaymentSubmitResponse> submitSellerPayment(SellerPaymentSubmitRequest request) {
 
 		// 1. Validate mobile
 		if (request == null || isBlank(request.getMobile())) {
@@ -390,13 +391,10 @@ public class SellerServiceImpl implements SellerService {
 		if (isBlank(request.getPayment_status())) {
 			throw new IllegalArgumentException("Payment status is required");
 		}
-		
-		if (sellerPaymentHistoryRepository
-		        .existsByMobileAndAdminConfirmation(mobile, "PENDING")) {
 
-		    throw new IllegalArgumentException(
-		            "A payment is already pending confirmation"
-		    );
+		if (sellerPaymentHistoryRepository.existsByMobileAndAdminConfirmation(mobile, "PENDING")) {
+
+			throw new IllegalArgumentException("A payment is already pending confirmation");
 		}
 
 		SellerPaymentStatus paymentStatus;
@@ -410,7 +408,7 @@ public class SellerServiceImpl implements SellerService {
 
 		// 6. Check seller exists
 		SellerMaster seller = sellerMasterRepository.findById(mobile)
-				.orElseThrow(() -> new IllegalArgumentException("Seller mobile number not found"));
+				.orElseThrow(() -> new ResourceNotFoundException("Seller mobile number not found"));
 
 		// 7. Determine seller status
 		String sellerStatus;
@@ -458,8 +456,8 @@ public class SellerServiceImpl implements SellerService {
 
 		sellerPaymentHistoryRepository.save(history);
 
-		// 11. Return response
-		return new SellerPaymentSubmitResponse(paymentId, seller.getMobile(), amount, sellerStatus, adminUpiId);
+		return new ApiResponse<>(true, "Seller 	Payment Confirm", new SellerPaymentSubmitResponse(paymentId, seller.getMobile(), amount, sellerStatus, adminUpiId));
+
 	}
 
 	// =========================================================
@@ -468,7 +466,7 @@ public class SellerServiceImpl implements SellerService {
 
 	@Override
 	@Transactional(readOnly = true)
-	public SellerPaymentConfirmationResponse confirmSellerPayment(SellerPaymentConfirmationRequest request) {
+	public ApiResponse<SellerPaymentConfirmationResponse> confirmSellerPayment(SellerPaymentConfirmationRequest request) {
 
 		// 1. Validate request
 		if (request == null || isBlank(request.getMobile())) {
@@ -484,11 +482,11 @@ public class SellerServiceImpl implements SellerService {
 
 		// 2. Check seller mobile exists
 		SellerMaster seller = sellerMasterRepository.findById(mobile)
-				.orElseThrow(() -> new IllegalArgumentException("Seller mobile number not found"));
+				.orElseThrow(() -> new ResourceNotFoundException("Seller mobile number not found"));
 
 		// 3. Find payment history using payment ID and mobile
 		SellerPaymentHistory history = sellerPaymentHistoryRepository.findByPaymentIdAndMobile(paymentId, mobile)
-				.orElseThrow(() -> new IllegalArgumentException("Payment ID not found"));
+				.orElseThrow(() -> new ResourceNotFoundException("Payment ID not found"));
 
 		// 4. Prepare response
 		SellerPaymentConfirmationResponse response = new SellerPaymentConfirmationResponse();
@@ -515,12 +513,13 @@ public class SellerServiceImpl implements SellerService {
 		// 6. Trigger asynchronous notification
 		sellerPaymentNotificationService.sendPaymentNotification(googleRequest);
 
-		return response;
+		return new ApiResponse<>(true, "Seller 	Payment Details", response);
+
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public ApiResponse<?> checkShopNameAvailability(String shopName) {
+	public ApiResponse<String> checkShopNameAvailability(String shopName) {
 
 		if (isBlank(shopName)) {
 			return new ApiResponse<>(false, "Shop name is required", null);
@@ -553,7 +552,7 @@ public class SellerServiceImpl implements SellerService {
 
 	@Override
 	@Transactional
-	public ApiResponse<?> resetSellerPassword(SellerPasswordResetRequest request) {
+	public ApiResponse<String> resetSellerPassword(SellerPasswordResetRequest request) {
 
 		try {
 

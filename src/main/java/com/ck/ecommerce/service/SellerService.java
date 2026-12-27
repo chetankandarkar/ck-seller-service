@@ -13,20 +13,20 @@ import com.ck.ecommerce.dto.SellerRegistrationRequest;
 
 public interface SellerService {
 
-	ApiResponse<?> sellerEnquiry(SellerEnquiryRequest request);
+	ApiResponse<String> sellerEnquiry(SellerEnquiryRequest request);
 
-	ApiResponse<?> registerSeller(SellerRegistrationRequest request);
+	ApiResponse<String> registerSeller(SellerRegistrationRequest request);
 
-	ApiResponse<?> updateSellerImageUrls(SellerImageCallbackRequest request);
+	ApiResponse<String> updateSellerImageUrls(SellerImageCallbackRequest request);
 
-	SellerPaymentDetailsResponse getSellerPaymentDetails(String mobile);
+	ApiResponse<SellerPaymentDetailsResponse> getSellerPaymentDetails(String mobile);
 
-	SellerPaymentSubmitResponse submitSellerPayment(SellerPaymentSubmitRequest request);
+	ApiResponse<SellerPaymentSubmitResponse> submitSellerPayment(SellerPaymentSubmitRequest request);
 	
-	SellerPaymentConfirmationResponse confirmSellerPayment(SellerPaymentConfirmationRequest request);
+	ApiResponse<SellerPaymentConfirmationResponse> confirmSellerPayment(SellerPaymentConfirmationRequest request);
 	
-	ApiResponse<?> checkShopNameAvailability(String shopName);
+	ApiResponse<String> checkShopNameAvailability(String shopName);
 
-	ApiResponse<?> resetSellerPassword(SellerPasswordResetRequest request);
+	ApiResponse<String> resetSellerPassword(SellerPasswordResetRequest request);
 
 }
