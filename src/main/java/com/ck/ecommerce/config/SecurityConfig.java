@@ -72,6 +72,8 @@ public class SecurityConfig {
                 // SELLER-only endpoints
                 .requestMatchers("/seller/**")
                         .hasRole("SELLER")
+                .requestMatchers("/category/**")
+                        .hasRole("SELLER")
 
                 // All remaining endpoints require authentication
                 .anyRequest().authenticated()
