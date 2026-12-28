@@ -13,70 +13,73 @@ import java.time.LocalDateTime;
 @Setter
 public class SellerMaster {
 
-    @Id
-    @Column(length = 15)
-    private String mobile;
+	@Id
+	@Column(length = 15)
+	private String mobile;
 
-    @Column(nullable = false, length = 150)
-    private String name;
+	@Column(nullable = false, length = 150)
+	private String name;
 
-    @Column(length = 150)
-    private String email;
-    
-    @Column(name = "shop_name")
-    private String shopName;
+	@Column(length = 150)
+	private String email;
 
-    @Column(name = "password_hash", nullable = false)
-    private String passwordHash;
+	@Column(name = "shop_name")
+	private String shopName;
 
-    @Column(name = "total_products")
-    private Integer totalProducts;
+	@Column(name = "password_hash", nullable = false)
+	private String passwordHash;
 
-    @Column(name = "registration_amount")
-    private BigDecimal registrationAmount;
+	@Column(name = "total_products")
+	private Integer totalProducts;
 
-    @Column(name = "monthly_payable_amount")
-    private BigDecimal monthlyPayableAmount;
-//    
-//    @Column(name = "monthly_pending_amount")
-//    private BigDecimal monthlyPendingAmount;
+	@Column(name = "registration_amount")
+	private BigDecimal registrationAmount;
 
-    @Column(name = "topup_amount")
-    private BigDecimal topupAmount;
-    
-    @Column(name = "additional_amount")
-    private BigDecimal additionalAmount;
-    
-    @Column(name = "total_payable_amount")
-    private BigDecimal totalPayableAmount;
-    
-    @Column(name = "last_payment_date")
-    private LocalDateTime lastPaymentDate;
-    
-    @Column(name = "plan_expiry_date")
-    private LocalDateTime planExpiryDate;
-    
-    @Column(name = "payment_history", columnDefinition = "TEXT")
-    private String paymentHistory;
+	@Column(name = "monthly_payable_amount")
+	private BigDecimal monthlyPayableAmount;
 
-    @Column(name = "seller_status")
-    private String sellerStatus;
+	@Column(name = "topup_amount")
+	private BigDecimal topupAmount;
 
-    @Column(name = "created_at")
-    private LocalDateTime createdAt;
+	@Column(name = "additional_amount")
+	private BigDecimal additionalAmount;
 
-    @Column(name = "updated_at")
-    private LocalDateTime updatedAt;
-    
-    @Column(name = "last_login_date")
-    private LocalDateTime lastLoginDate;
+	@Column(name = "total_payable_amount")
+	private BigDecimal totalPayableAmount;
 
-    @PrePersist
-    public void beforeSave() {
-        LocalDateTime now = LocalDateTime.now();
-        createdAt = now;
-        updatedAt = now;
-    }
+	@Column(name = "last_payment_date")
+	private LocalDateTime lastPaymentDate;
 
-    // Generate getters and setters
+	@Column(name = "plan_expiry_date")
+	private LocalDateTime planExpiryDate;
+
+	@Column(name = "payment_history", columnDefinition = "TEXT")
+	private String paymentHistory;
+
+	@Column(name = "seller_status")
+	private String sellerStatus;
+
+	@Column(name = "created_at")
+	private LocalDateTime createdAt;
+
+	@Column(name = "updated_at")
+	private LocalDateTime updatedAt;
+
+	@Column(name = "last_login_date")
+	private LocalDateTime lastLoginDate;
+
+	@Column(name = "is_category_added", nullable = false, length = 1)
+	private String isCategoryAdded = "N";
+
+	@Column(name = "is_shop_details", nullable = false, length = 1)
+	private String isShopDetails = "N";
+
+	@PrePersist
+	public void beforeSave() {
+		LocalDateTime now = LocalDateTime.now();
+		createdAt = now;
+		updatedAt = now;
+	}
+
+	// Generate getters and setters
 }

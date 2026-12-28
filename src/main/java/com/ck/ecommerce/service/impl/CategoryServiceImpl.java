@@ -21,111 +21,128 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class CategoryServiceImpl implements CategoryService {
 
-    private final CategoryMasterRepository categoryMasterRepository;
-    private final ProductMasterRepository productMasterRepository;
-    private final SellerMasterRepository sellerMasterRepository;
-    private final CategoryCacheService categoryCacheService;
+	private final CategoryMasterRepository categoryMasterRepository;
 
-    @Override
-    @Transactional
-    public CategoryCacheDto addCategory(AddCategoryRequest request) {
+	private final ProductMasterRepository productMasterRepository;
 
-        if (request == null || request.mobile() == null
-                || request.mobile().isBlank()) {
-            throw new IllegalArgumentException("Seller mobile number is required");
-        }
+	private final SellerMasterRepository sellerMasterRepository;
 
-        if (request.categoryName() == null
-                || request.categoryName().isBlank()) {
-            throw new IllegalArgumentException("Category name is required");
-        }
+	private final CategoryCacheService categoryCacheService;
 
-        String mobile = request.mobile().trim();
-        String categoryName = request.categoryName().trim();
+	@Override
+	@Transactional
+	public CategoryCacheDto addCategory(AddCategoryRequest request) {
 
-        sellerMasterRepository.findById(mobile)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Seller mobile number not found"));
+		if (request == null || request.mobile() == null || request.mobile().isBlank()) {
 
-        if (categoryMasterRepository
-                .findBySellerMobileAndCategoryNameIgnoreCase(mobile, categoryName)
-                .isPresent()) {
-            throw new IllegalArgumentException("Category already exists");
-        }
+			throw new IllegalArgumentException("Seller mobile number is required");
+		}
 
-        CategoryMaster category = new CategoryMaster();
-        category.setSellerMobile(mobile);
-        category.setCategoryName(categoryName);
+		if (request.categoryName() == null || request.categoryName().isBlank()) {
 
-        CategoryMaster savedCategory =
-                categoryMasterRepository.save(category);
+			throw new IllegalArgumentException("Category name is required");
+		}
 
-        // Update Redis for this seller
-        categoryCacheService.refreshSellerCategory(mobile);
+		String mobile = request.mobile().trim();
+		String categoryName = request.categoryName().trim();
 
-        return new CategoryCacheDto(
-                savedCategory.getCategoryId(),
-                savedCategory.getCategoryName()
-        );
-    }
+		// Validate and lock seller
+		sellerMasterRepository.findByMobileForUpdate(mobile)
+				.orElseThrow(() -> new IllegalArgumentException("Seller mobile number not found"));
 
-    @Override
-    @Transactional(readOnly = true)
-    public List<CategoryCacheDto> getCategories(String mobile) {
+		// Check duplicate category
+		if (categoryMasterRepository.findBySellerMobileAndCategoryNameIgnoreCase(mobile, categoryName).isPresent()) {
 
-        if (mobile == null || mobile.isBlank()) {
-            throw new IllegalArgumentException("Seller mobile number is required");
-        }
+			throw new IllegalArgumentException("Category already exists");
+		}
 
-        String sellerMobile = mobile.trim();
+		// Check existing category count
+		long categoryCount = categoryMasterRepository.countBySellerMobile(mobile);
 
-        sellerMasterRepository.findById(sellerMobile)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Seller mobile number not found"));
+		// Create category
+		CategoryMaster category = new CategoryMaster();
 
-        // Redis first, DB fallback
-        return categoryCacheService.getSellerCategory(sellerMobile);
-    }
+		category.setSellerMobile(mobile);
+		category.setCategoryName(categoryName);
 
-    @Override
-    @Transactional
-    public void deleteCategory(DeleteCategoryRequest request) {
+		CategoryMaster savedCategory = categoryMasterRepository.save(category);
 
-        if (request == null || request.mobile() == null
-                || request.mobile().isBlank()) {
-            throw new IllegalArgumentException("Seller mobile number is required");
-        }
+		// Set flag only when adding first category
+		if (categoryCount == 0) {
 
-        if (request.categoryId() == null) {
-            throw new IllegalArgumentException("Category ID is required");
-        }
+			sellerMasterRepository.markCategoryAdded(mobile);
+		}
 
-        String mobile = request.mobile().trim();
+		// Refresh Redis for this seller
+		categoryCacheService.refreshSellerCategory(mobile);
 
-        sellerMasterRepository.findById(mobile)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Seller mobile number not found"));
+		return new CategoryCacheDto(savedCategory.getCategoryId(), savedCategory.getCategoryName());
+	}
 
-        CategoryMaster category = categoryMasterRepository
-                .findByCategoryIdAndSellerMobile(request.categoryId(), mobile)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Category not found for this seller"));
+	@Override
+	@Transactional(readOnly = true)
+	public List<CategoryCacheDto> getCategories(String mobile) {
 
-        // Check whether products are using this category
-        List<String> productNames =
-                productMasterRepository.findProductNamesByCategory(
-                        mobile, request.categoryId());
+		if (mobile == null || mobile.isBlank()) {
 
-        if (!productNames.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "Category cannot be deleted. The following products are using this category: "
-                            + String.join(", ", productNames)
-            );
-        }
+			throw new IllegalArgumentException("Seller mobile number is required");
+		}
 
-        categoryMasterRepository.delete(category);
+		String sellerMobile = mobile.trim();
 
-        // Refresh Redis after deletion
-        categoryCacheService.refreshSellerCategory(mobile);
-    }
+		sellerMasterRepository.findById(sellerMobile)
+				.orElseThrow(() -> new IllegalArgumentException("Seller mobile number not found"));
+
+		// Redis first, DB fallback
+		return categoryCacheService.getSellerCategory(sellerMobile);
+	}
+
+	@Override
+	@Transactional
+	public void deleteCategory(DeleteCategoryRequest request) {
+
+		if (request == null || request.mobile() == null || request.mobile().isBlank()) {
+
+			throw new IllegalArgumentException("Seller mobile number is required");
+		}
+
+		if (request.categoryId() == null) {
+
+			throw new IllegalArgumentException("Category ID is required");
+		}
+
+		String mobile = request.mobile().trim();
+
+		// Validate and lock seller
+		sellerMasterRepository.findByMobileForUpdate(mobile)
+				.orElseThrow(() -> new IllegalArgumentException("Seller mobile number not found"));
+
+		// Validate category belongs to seller
+		CategoryMaster category = categoryMasterRepository.findByCategoryIdAndSellerMobile(request.categoryId(), mobile)
+				.orElseThrow(() -> new IllegalArgumentException("Category not found for this seller"));
+
+		// Check seller category count
+		long categoryCount = categoryMasterRepository.countBySellerMobile(mobile);
+
+		// Do not allow deletion of last category
+		if (categoryCount <= 1) {
+
+			throw new IllegalArgumentException("Add atleast one new category to delete this category");
+		}
+
+		// Check whether products are using this category
+		List<String> productNames = productMasterRepository.findProductNamesByCategory(mobile, request.categoryId());
+
+		if (!productNames.isEmpty()) {
+
+			throw new IllegalArgumentException("Category cannot be deleted. "
+					+ "The following products are using this category: " + String.join(", ", productNames));
+		}
+
+		// Delete category
+		categoryMasterRepository.delete(category);
+
+		// Refresh Redis after deletion
+		categoryCacheService.refreshSellerCategory(mobile);
+	}
 }

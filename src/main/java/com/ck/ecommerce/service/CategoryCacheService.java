@@ -68,7 +68,7 @@ public class CategoryCacheService {
 
         List<CategoryMaster> categories =
                 categoryMasterRepository
-                        .findBySellerMobileOrderByCategoryIdDesc(mobile);
+                        .findBySellerMobileOrderByCategoryIdAsc(mobile);
 
         List<CategoryCacheDto> categoryList = categories.stream()
                 .map(category -> new CategoryCacheDto(

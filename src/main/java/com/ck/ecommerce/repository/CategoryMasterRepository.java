@@ -12,7 +12,7 @@ import com.ck.ecommerce.entity.CategoryMaster;
 public interface CategoryMasterRepository
         extends JpaRepository<CategoryMaster, Long> {
 
-    List<CategoryMaster> findBySellerMobileOrderByCategoryIdDesc(String sellerMobile);
+    List<CategoryMaster> findBySellerMobileOrderByCategoryIdAsc(String sellerMobile);
 
     Optional<CategoryMaster> findBySellerMobileAndCategoryNameIgnoreCase(
             String sellerMobile, String categoryName);
@@ -21,5 +21,7 @@ public interface CategoryMasterRepository
             Long categoryId,
             String sellerMobile
     );
+    
+    long countBySellerMobile(String sellerMobile);
 
 }
