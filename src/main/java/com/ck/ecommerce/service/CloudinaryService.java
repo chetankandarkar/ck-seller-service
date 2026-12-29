@@ -1,7 +1,6 @@
 package com.ck.ecommerce.service;
 
 import java.io.IOException;
-
 import java.util.HashMap;
 import java.util.Map;
 
@@ -19,10 +18,13 @@ public class CloudinaryService {
 
 	public String uploadSellerBanner(String mobile, byte[] imageBytes) throws IOException {
 
-		// Cloudinary folder and filename
+		// Cloudinary public ID
 		String publicId = mobile + "/" + mobile + "_banner";
 
 		Map<String, Object> options = new HashMap<>();
+
+		// Create / organize seller folder
+		options.put("asset_folder", mobile);
 
 		options.put("public_id", publicId);
 
@@ -31,7 +33,6 @@ public class CloudinaryService {
 		options.put("overwrite", true);
 
 		options.put("invalidate", true);
-
 		options.put("format", "jpg");
 
 		Map<?, ?> result = cloudinary.uploader().upload(imageBytes, options);
@@ -39,7 +40,6 @@ public class CloudinaryService {
 		Object secureUrl = result.get("secure_url");
 
 		if (secureUrl == null) {
-
 			throw new IOException("Cloudinary did not return image URL");
 		}
 
