@@ -58,4 +58,50 @@ public class CloudinaryService {
 
 		cloudinary.uploader().destroy(publicId, options);
 	}
+	
+	public String uploadSellerProductImage(
+	        String mobile,
+	        Long productId,
+	        byte[] imageBytes) throws IOException {
+
+	    String publicId = mobile + "/" + productId;
+
+	    Map<String, Object> options = new HashMap<>();
+
+	    options.put("asset_folder", mobile);
+	    options.put("public_id", publicId);
+	    options.put("resource_type", "image");
+	    options.put("overwrite", true);
+	    options.put("invalidate", true);
+	    options.put("format", "jpg");
+
+	    Map<?, ?> result = cloudinary.uploader().upload(
+	            imageBytes,
+	            options
+	    );
+
+	    Object secureUrl = result.get("secure_url");
+
+	    if (secureUrl == null) {
+	        throw new IOException(
+	                "Cloudinary did not return product image URL"
+	        );
+	    }
+
+	    return secureUrl.toString();
+	}
+
+	public void deleteSellerProductImage(
+	        String mobile,
+	        Long productId) throws IOException {
+
+	    String publicId = mobile + "/" + productId;
+
+	    Map<String, Object> options = new HashMap<>();
+
+	    options.put("resource_type", "image");
+	    options.put("invalidate", true);
+
+	    cloudinary.uploader().destroy(publicId, options);
+	}
 }
